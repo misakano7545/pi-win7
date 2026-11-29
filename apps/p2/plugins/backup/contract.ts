@@ -26,25 +26,38 @@ export const sessionStoreName = (session: string): string => `session-${session}
 /** At most this much of a body crosses in one `append`. */
 export const CHUNK_BYTES = 1024 * 1024;
 
-/** Where one store's backup stands. */
-export const BackupStatusSchema = obj({
-	state: union([
-		/** Everything committed is uploaded, as far as the last upload saw. */
-		literal("synced"),
-		literal("uploading"),
-		/** The last upload failed; it is retried with backoff. */
-		literal("error"),
-		/** The store lost commits it had uploaded (a power loss): uploads stop until it is restored. */
-		literal("behind"),
-		/** The remote's history went on without this store (another machine writes it): uploads stop. */
-		literal("diverged"),
-	]),
-	/** The last sequence the backup holds. */
-	syncedHead: opt(int()),
-	error: opt(str()),
-	/** When this status was reported (ms since the epoch). */
-	at: num(),
-});
+/** What every status carries: the last sequence the backup holds, and when the status was reported (ms since the epoch). */
+const StatusCommon = { syncedHead: opt(int()), at: num() };
+
+/**
+ * Where one store's backup stands, by what the owner has to do: nothing (`synced`, `uploading`, `paused`), nothing yet
+ * (`retrying`), or act (`stopped`). The cause is a tagged `reason`.
+ */
+export const BackupStatusSchema = union([
+	/** Everything committed is uploaded, as far as the last upload saw. */
+	obj({ state: literal("synced"), ...StatusCommon }),
+	obj({ state: literal("uploading"), ...StatusCommon }),
+	/** The last upload failed for a passing reason (the network, the remote): retried with backoff, heals by itself. */
+	obj({ state: literal("retrying"), error: str(), ...StatusCommon }),
+	/**
+	 * Nothing broke: uploads wait and resume by themselves, from the bookmark. `off`: backup was turned off after this
+	 * store was backed up (its outbox was dropped: resuming uploads one full copy). `other_account`: the store's backup
+	 * belongs to another account than the one signed in (its commits wait in the outbox: resuming uploads batches only).
+	 */
+	obj({ state: literal("paused"), reason: union([literal("off"), literal("other_account")]), ...StatusCommon }),
+	/**
+	 * Needs the owner; uploads stop until a restart, the commits stay in the outbox. `diverged`: the backup's history is
+	 * not this store's (another machine wrote it). `behind`: the store lost commits the backup holds. `refused`: the
+	 * target refused for good (a body it rejects, the feature off, a newer protocol needed).
+	 */
+	obj({
+		state: literal("stopped"),
+		reason: union([literal("diverged"), literal("behind"), literal("refused")]),
+		error: str(),
+		...StatusCommon,
+	}),
+]);
+/** Where one store's backup stands (`BackupStatusSchema`). */
 export type BackupStatus = Static<typeof BackupStatusSchema>;
 
 /** What creating a slot answers (`PutBatchResult`). */
@@ -52,11 +65,17 @@ const PutResultSchema = union([
 	obj({ type: literal("created") }),
 	obj({ type: literal("exists"), to: int(), device: str() }),
 	obj({ type: literal("not_head"), head: int() }),
-	obj({ type: literal("stale_epoch"), epoch: int() }),
+	obj({
+		type: literal("refused"),
+		reason: union([literal("content_mismatch"), literal("next_id_regression"), literal("protocol_too_old")]),
+	}),
 ]);
 
 /** `begin`'s answer: an upload to send the body to, or the slot's result when the remote wants no body. */
-const BeginSchema = union([obj({ upload: str() }), obj({ result: PutResultSchema })]);
+const BeginSchema = union([
+	obj({ kind: literal("upload"), upload: str() }),
+	obj({ kind: literal("result"), result: PutResultSchema }),
+]);
 
 const SlotArgs = { after: int(), to: int(), archive: opt(bool()) };
 const UploadArgs = { upload: str() };
@@ -78,7 +97,9 @@ export const Backup = local("p2.backup", {
 });
 
 /** `begin`'s answer, as `BackupUploads` gives it. */
-export type Begun = { readonly upload: string } | { readonly result: PutBatchResult };
+export type Begun =
+	| { readonly kind: "upload"; readonly upload: string }
+	| { readonly kind: "result"; readonly result: PutBatchResult };
 
 /**
  * The open backup's uploads of a store's slots (the server's native, opened by `Backup`; undefined while backup is
@@ -93,30 +114,35 @@ export type BackupUploads = {
 	finish(store: string, upload: string): Promise<PutBatchResult>;
 	abort(store: string, upload: string): void;
 };
+/**
+ * The open backup (undefined while backup is off): its uploads, and the account its target writes as now (null for a
+ * target without accounts, `OpenBackupTarget.account`).
+ */
+export type OpenBackup = { readonly uploads: BackupUploads; readonly account: () => Promise<string | null> };
+/** The open backup, for the server's own objects: `Backup` contributes it, `BackupRemote` uses it for workers. */
 export const BackupNative = defineRegistry<
-	{ readonly uploads: BackupUploads | undefined },
-	{ readonly uploads: BackupUploads | undefined } | undefined
+	{ readonly backup: OpenBackup | undefined },
+	{ readonly backup: OpenBackup | undefined } | undefined
 >("p2.backup-uploads", { version: 1 });
 
 /**
  * The backup for a session's worker: its own store only, named from the worker's principal. Its methods are
- * `BackupUploads`' (declared here alone) and `Backup.report`, with the store filled in.
+ * `BackupUploads`' (declared here alone) and `Backup.report`, with the store filled in. 3: a slot's answer may be
+ * `refused` (the remote refused it for good, with its reason).
  */
 export const BackupRemote = remote("p2.backup-remote", {
-	version: 1,
+	version: 3,
 	params: {},
 	hostAddress: serverHost,
-	variants: {
-		worker: {
-			state: { device: union([str(), nul()]) },
-			methods: {
-				report: method(obj({ status: BackupStatusSchema })),
-				begin: method(obj(SlotArgs), BeginSchema),
-				append: method(obj(ChunkArgs)),
-				finish: method(obj(UploadArgs), PutResultSchema),
-				abort: method(obj(UploadArgs)),
-			},
-		},
+	state: { device: union([str(), nul()]) },
+	methods: {
+		report: method(obj({ status: BackupStatusSchema })),
+		begin: method(obj(SlotArgs), BeginSchema),
+		append: method(obj(ChunkArgs)),
+		finish: method(obj(UploadArgs), PutResultSchema),
+		abort: method(obj(UploadArgs)),
+		/** The account the target writes as now; null for a target without accounts (`OpenBackupTarget.account`). */
+		account: method(obj({}), union([str(), nul()])),
 	},
 });
 
@@ -130,6 +156,12 @@ export type OpenBackupTarget = {
 	readonly remote: SessionSyncStore;
 	readonly device: string;
 	readonly server: string;
+	/**
+	 * The account the target writes as now (Radius: `<organization ID>/<principal ID>`), for a target with accounts; a
+	 * folder has none. A store's backup belongs to the account of its first upload: under any other account it is not
+	 * uploaded, so a machine two people sign in to in turn never mixes one person's backup into the other's.
+	 */
+	readonly account?: () => Promise<string>;
 	/** Whether a failure of this kind will not pass by retrying (a refused body, a feature off): uploads stop. */
 	readonly terminal?: (error: unknown) => boolean;
 };
@@ -139,6 +171,9 @@ export type OpenBackupTarget = {
  * worker's upload as a `PluginError` with this code, which crosses the link, so the worker stops as the server does.
  */
 export const BACKUP_TERMINAL = "backup_terminal";
+
+/** The code of a worker's upload while the server's backup is off (not configured, or its target not open yet). */
+export const BACKUP_OFF = "backup_off";
 
 /** Whether `error` is a terminal backup failure that crossed from the server (`BACKUP_TERMINAL`). */
 export function isTerminalBackupError(error: unknown): boolean {

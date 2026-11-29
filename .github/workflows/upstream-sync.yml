@@ -14,8 +14,9 @@ name: upstream-sync
 # human every week that upstream touched its own CI is what stalled these syncs before.
 on:
   schedule:
-    # Mondays 03:00 UTC, 11:00 in CST, so a failed sync is waiting at the start of the week.
-    - cron: "0 3 * * 1"
+    # Daily 03:00 UTC, 11:00 in CST: upstream releases two or three times a week, so a weekly
+    # run could sit a week behind. A run with nothing to adopt costs a minute and pushes nothing.
+    - cron: "0 3 * * *"
   workflow_dispatch:
 
 permissions: {}

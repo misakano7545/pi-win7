@@ -85,7 +85,7 @@ What each entry point holds is target-api.md §2; what each exports today is pin
 
 | Module | What you get |
 | --- | --- |
-| `/v1` | everything of Chord's root (`remote`, `local`, `method`, the schema helpers, `defineTable`, `query`, `queries`, `defineRegistry`, `allow`, `deny`, `forbidden`, `invalid`, `ticksOf`, `TellingLink`, ...), `BACKGROUND_CONTEXT`, `Context`, `withAbortSignal`, `withCancel`, `JsonValue`, `defineFacet` typed with p4's principals, the host kinds `Server()` and `Session({ id })`, the helpers `contribute`, `withGranted`, `until(watchable, done, context)` (the first value for which `done` holds; the base, the plugins and the tests wait with it) and `reportError` (a failure nobody awaits: stderr now, telemetry with the telemetry package), `P4Principal`; pi-ai's provider types |
+| `/v1` | everything of Chord's root (`remote`, `local`, `method`, the schema helpers, `defineTable`, `query`, `queries`, `defineRegistry`, `allow`, `deny`, `forbidden`, `invalid`, `ticksOf`, `TellingLink`, ...), `BACKGROUND_CONTEXT`, `Context`, `withAbortSignal`, `withCancel`, `JsonValue`, `defineFacet` typed with p4's principals, the host kinds `Server()` and `Session({ id })`, the helpers `contribute`, `withTicks`, `until(watchable, done, context)` (the first value for which `done` holds; the base, the plugins and the tests wait with it) and `reportError` (a failure nobody awaits: stderr now, telemetry with the telemetry package), `P4Principal`; pi-ai's provider types |
 | `/v1/server` | Chord's HTTP surface (`Http`, `Authenticators`, ...), `ServerRuntime` (the data directory, the machine's OS user and host name, the host, the store, the route to workers, `apply` with its `ApplyResult`, stop), `WorkerRunners` (the one runner) and `WorkerRunnerWraps` (how a plugin changes how session workers run), `SessionAgent` (what the route holds), `LinkOpened` (hooks on accepted links and plugin sockets: a sign-in that ends closes them), `ServerCommands` (what `p4` runs over the data directory's socket, for the owner's OS user: `stop`, `apply`, a sign-in plugin's `owner-link`) and `ApplyAnswer`, the worker control messages with Chord's report crossing and run comparisons, the rollout types, Chord's `processLock` and `clearStaleLock` (a session's lock), the token helpers, Chord's sync layer |
 | `/v1/worker` | `WorkerRuntime` (the session, the host, the store, the directory, the idle time, `close`), `WorkerBusy` (counts that keep the worker alive), Durable's and pi-ai's worker surface |
 | `/v1/web` | Chord's React bindings, `PageRoot`, `PageConnection`, the components' tokens, the route, the icons |
@@ -137,7 +137,7 @@ export const SessionKind = defineWorkspace("sessions.session", { version: 2, lea
 	methods: { archive: method(), restore: method(), setModel: …, moveLocation: … },   // its name: Configure in the parent
 	ticks: { read: { label: messages.message("tickRead") }, send: { …, for: "people" }, stop: { …, for: "people" },
 		manage: { …, for: "people", gives: ["detail", "archive", "restore", "setModel", "moveLocation"] } },
-	defaultGrants: { agents: [MAKE_ANY], everyone: ["read", "send"], guests: ["read"] },
+	defaultTicks: { agents: [MAKE_ANY], everyone: ["read", "send"], guests: ["read"] },
 	create: { input: obj({ location: opt(Location) }) } });
 
 // contract.ts: what the plugin's facets and other plugins import (the worker's own facts among them)
@@ -188,7 +188,7 @@ serveThing(host, SessionKind, {
 		// restore, setModel …                                                          // from the others
 	}),
 	// Before the workspace's commit: the row, and what the nearest session defaults say of the new workspace.
-	create: async ({ thing, input, by, workspace }, ctx) => { … return { defaultGrants, showsPeople, view }; },
+	create: async ({ thing, input, by, workspace }, ctx) => { … return { defaultTicks, showsPeople, view }; },
 	delete: async (session, ctx) => (await ctx.get(SessionsStore, {})).remove({ session }, ctx),
 });
 
@@ -219,6 +219,18 @@ contract's names) is not in p4's API: `thingServer` replaces that pattern; never
 - Hot details (tokens streaming, progress, timers) never reach a table a list reads. A session's row holds
   transitions only.
 - Counts read every row they pass: `self.count` only where a key or an index bounds it; lists use `more`.
+- **Cached tables** (Chord's `self.cache`, design §10 "Cached tables"): only for the small metadata tables a rule over
+  several tables reads synchronously (the things layer's workspaces, links, members, ticks). Start with SQL (a named
+  query) for anything one table's condition decides. A cache holds every row in memory: ids, paths, flags, never content
+  (no `json(...)` column unless listed). Its indexes are `byEq` and `byPrefix` declarations over the row's own columns
+  (a prefix within a party: `byPrefix("pathText", { eq: ["partyKey"] })`), each with the table index it mirrors in the
+  table's `indexes` (Chord refuses one without). Writes report nothing: no touched sets, no re-reads by hand; the commit
+  step keeps the cache current. Ordered rows (`ordered(...).rows`) are read at once, never kept. Another plugin reads
+  them through a `cached` member whose `cachedFacts` declare each cache's row, key and the indexes it may read.
+- **A write allowed by a rule is checked in its commit:** `tx.check((read) => …)` over the caches (an own one with
+  `read(cache)`, another plugin's through its `cached` member, `read(ref.facts)`), before the writes; throw the plugin's
+  own refusal. Checks are synchronous: no `await` inside one. No queue of the plugin's own around such writes (p4's
+  `commitIf` goes when the things layer adopts it).
 - A table's definition (columns, key, indexes) is part of its version: changing it means a new version and a migration.
   Chord refuses to open a version recorded with another definition ("a history edited in place"). Until p4's first
   deploy (p3-base switching from p3 to p4, once p4 can sign in and show its chrome) p4's tables and contracts change in

@@ -197,6 +197,31 @@ slice spec's section citations are for orientation, not a reading limit (owner, 
   (`host/sorted-splices.ts`), the splice ops shared with the SQL list (`host/list-ops.ts`), the reader generalized
   (`host/query-reader.ts`), `bool` index columns (`store/table.ts`, `columns.ts`); example 87;
   `test/bench/ordered-list.ts`.
+- **Cached tables** (built 2026-12-01, no slice of its own; ERNDL-1354): `self.cache(table, spec)` with indexes
+  declared over the row's own columns (`byEq`, `byPrefix`, `where`) and ordered indexes, each mirroring a table index
+  (`store/cache.ts`, `cache-index.ts`, `cache-ordered.ts`), loaded in one turn of the commit queue and kept by the
+  commit step: keys named, a bulk write's selected first, rows read back by key, a group's overlay, adoption commit by
+  commit with a change feed (`store/cache-step.ts`, `cache-overlay.ts`, `caches.ts`, `interner.ts`); step checks
+  (`tx.check`, `store/cache-check.ts`); the index forms (`contracts/cache-forms.ts`); `cached(cachedFacts(...))`
+  members (`contracts/cached.ts`, `host/cached-member.ts`, `host/cached-table.ts`); example 90;
+  `test/bench/cache.ts`.
+- **A message of any namespace, formatters per options, preferences by the host's key** (built 2026-11-30, no slice of
+  its own; ERNDL-1320, D280, D281, D282, D286): `renderMessage` over the bound `t.render` and the declaration
+  `defineMessages` puts on its first entry (`MessagesSource`, `surfaces/messages.ts`), kept per namespace in the index
+  (`TranslationIndex.own`, `surfaces/translations.ts`), formatters kept per language and options object
+  (`surfaces/format.ts`), `FacetHost.principalKey` (`host/facet.ts`, `staging.ts`) and picks keyed by it, stored
+  under a key that is never an array index (`surfaces/preference.ts`); tests in `test/surfaces/messages.test.ts`,
+  `translations.test.ts`, `format.test.ts`, `preference.test.ts`, `test/host/facet.test.ts`; example 88;
+  `test/bench/messages.ts`.
+- **A replacement gets the object's current members** (built 2026-12-01, no slice of its own; decision of the same
+  name, ERNDL-1358): `call(args, ctx, current)` typed by the current version (`ReplacementMembers` in
+  `contracts/accepts.ts`), `Provider.replaces` (`data/args.ts`), the exposed members kept for it in an attempt's extras
+  (`host/attempt.ts`); one rule for an older consumer's grant (a tick only with every member it gives there, a member
+  removed since through a tick that gave it: `grantedAt` in `contracts/contract.ts`, the model in
+  `test/host/grantable-model/case.ts`, the call's check in `host/attempt.ts`, a hold's names in `remote/hold.ts`,
+  `host/adapted.ts`, a reference's last values in `host/reference.ts`); tests in `test/host/adapted.test.ts` (the
+  describe "a replacement of a removed method gets the object's current members"), `test/contracts/accepts.test.ts`,
+  `contract.test.ts`, `test/data/args.test.ts`, `test/remote/remote-object.test.ts`; example 89.
 
 ## The slices
 
@@ -283,7 +308,7 @@ pattern, no code. Decided cuts are noted where they apply.
 | 8 | `ctx.principal`, `ctx.incarnation` (R20), `ctx.get` (3a); relayed incarnations (Q13, 4a) | 3a, 4a |
 | 8 | `ctx.trace` (C11) | 9 |
 | 8 | a job's `ctx.jobId`, `ctx.state` | 5 |
-| 9 | `defineState`, singleton and keyed handles, `self.state`, in-memory documents (P2) | 1 |
+| 9 | `defineDocument`, singleton and keyed handles, `self.document`, in-memory documents (P2) | 1 |
 | 9 | `self.tx`, `tx.draft`, `tx.retire`, drafts revoked (R12), no existence check (R13), lines per object | 1 |
 | 9 | `handle.change`/`handle.retire` shorthands (C14: kept) | 1 |
 | 9 | `initial()` checked once per definition (R8, D3) | 1 |
@@ -309,6 +334,10 @@ pattern, no code. Decided cuts are noted where they apply.
 | 11 | a facade: a reference's `queries` member re-exposed (a subset with the owner's schemas, read as the owner's declaration, one read with its direct readers, moves across the owner's and the facade's restarts) | facade (ERNDL-1290) |
 | 5, 11 | ordered members (`ordered(Row, { key, order, direction })`, local only, a fingerprint node of their own), `self.ordered` (attached while a list reads it, shared by the screens of one provider object, failures reported once and attached again after follow-over's backoff), lists over a reference's ordered member (a window through one end, ascending top-level splices clipped to it and their rows of a key sending their own diff, anything else whole, `more` at its call, `moreAfter` exact, the kept end across both objects' restarts), `sortedSplices`; a facade re-exposing one and a list over the own source refused | ERNDL-1317 |
 | 10 | `bool` index columns (tables, column sets, `evolveTable`'s `index`) | ERNDL-1317 |
+| 10 | cached tables: `self.cache(table, { columns?, indexes?, ordered? })`, `byEq`/`byPrefix` (with `where`, a prefix within `eq` columns) over the row's own cached columns, ordered `byEq` indexes, each mirroring a table index (its SQL read, plan-tested), the load in one queue turn fenced by its attempt's end with ordered entries sorted once, the commit step's key naming, bulk key selection, read-back by key (released on a failure midway), the group's overlay, adoption commit by commit with rows replaced in place when their routing is unchanged, the change feed after every cache of the commit adopted, interning per owner and release, the counters | ERNDL-1354 |
+| 5, 6 | step checks (`tx.check((read) => …)`, synchronous by type and at runtime, before the commit's writes, through the group's overlay; a throw refuses the commit, the object stays live); `cached(cachedFacts({ name: { row, key, indexes?, ordered? } }))` members (local only, a fingerprint node of their own with the forms, the owner's own caches checked against the facts' rows, key and declared forms, a reference's read handle with no reads of its own resolved at a check's `read`, typed by the facts, moved by the owner's restart, `unavailable` without a live instance) | ERNDL-1354 |
+| 10, 11 | cached tables' units loaded from disk on read (residency), loadable cross-unit indexes, cold ordered ranges | ERNDL-1355 |
+| 11 | queries served from memory (`self.cachedQueries`), tracked reads of caches and memos, a `cached` member read inside them | ERNDL-1356 |
 | 6 | admission with a typed value (`admission`, `admit`, the watch table, staging's rehearsal, no jobs in an admitted object) | 14 |
 | 6 | `deny(reason, message?)`: a message as data for the person in the denial's `details.message` | 15 |
 | 3 | a route's admission (`RouteOptions.admit`, one decision per principal and address, the fence after a denial, `createWorkers`' `admit`) | 14 |
@@ -338,6 +367,7 @@ pattern, no code. Decided cuts are noted where they apply.
 | 23 | `useLive` (`chord/react`), `TuiScope.live`: a reference read while live, following its `granted` (replace `useVariant` and `TuiScope.variant`) | 15 |
 | 23 | workers: a worker's exit published after its link's work ended, its incarnation in `WorkerState`; a route's `opened(incarnation)` (§3) | after 14 (2026-11-15) |
 | 27 | event edits (`event`, `addEvent`, `removeEvent`), `accepts.events`, one mapping per emit per older version (`event_mapping_failed`) | events |
+| 27 | a replacement's `current`: the object's current methods and state members (`call(args, ctx, current)`), kept by an attempt only when its provider has a replacement | ERNDL-1358 |
 | 23 | HTTP (routes, wraps, responses as descriptions, request bodies, plugin sockets), workers; channels and chunked transfers stay owner patterns until a second user | 10 |
 | 23 | the app kit: `startServer`, `startWorker`, start-data objects, deny by default, sign-ins (`SignIns`), owner link and token file, device pairing, files (with chunked transfers), export and import per address, plugin roots and "apply changes", optional users, invite and ephemeral-login plugins | 13 |
 | 23 | web and TUI: base bundles, registered plugin scripts and the combined file, `WebScripts`/`TuiScripts`, `startPage` with the connection loop and in-place reloads, React bindings, the sandboxed terminal (launcher, sandbox, `TuiScope`), themes (`Themes`, `ThemeChoice`, CSS variables, terminal colours), CSS modules | 11 |
@@ -449,6 +479,17 @@ deleted (the slice's spec and code are the record). Moved here from `carry-over.
   any test: the events GC tests clear what they keep of an attempt before collecting (`test/remote/provider.test.ts`,
   "retire a provider side's record only once its event tickets drained"). Whether an ended attempt should cut what it
   reaches (its object, its links' records) is undecided. (Events build reviews.)
+
+### Cached tables: the access model's next Chord items (ERNDL-1354's design)
+
+- **Residency** ([ERNDL-1355 Chord: cached tables (residency)](https://linear.app/earendil/issue/ERNDL-1355)): a
+  cache's units load from disk on read and may leave memory; a cross-unit index loads by its SQL read (`statement`,
+  built in ERNDL-1354 for that, its plan tested); a read of an index neither loaded nor whole is pending, never short.
+  Until then every cache is resident whole.
+- **Queries served from memory** ([ERNDL-1356 Chord: queries served from
+  memory](https://linear.app/earendil/issue/ERNDL-1356)):
+  `self.cachedQueries` over cached tables, following the change feed (`TableCache.subscribe`) in the commit's
+  publication; reads of a `cached` member inside its functions and memos (today only a step check's `read` reads one).
 
 ### Later: follows (when a case needs it)
 

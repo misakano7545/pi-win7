@@ -2,8 +2,10 @@
 
 One Pi per person: a server on your machine with a worker per session, and the command `p4` that runs it, built on
 Chord and Durable. p4 is the target API (`docs/target-api.md`) built clean beside p3; this is its base (the server, the
-session workers, the command, the API plugins import) with the runner and control plugins. The things layer, the
-built-in kinds, sign-in and the page's chrome come with their own items. Node 26.3.1 or newer.
+session workers, the command, the API plugins import) with the runner and control plugins, the things layer's core
+(`plugins/things`: kinds, the things store and its access index, the workspace family, people and groups), the notes
+kind (`plugins/notes`) and the sign-in plugin (`plugins/sign-in`: sign-ins by token, never a cookie, and the owner
+link). The other built-in kinds, invites and the page's chrome come with their own items. Node 26.3.1 or newer.
 
 ## The command
 
@@ -68,13 +70,18 @@ needed (a checkout's bases are recorded at the first apply; a release records no
   `server.ts`, `worker.ts`, `supervisor.ts`), the Pis and their data directories (`files.ts`), the sockets that are the
   locks and the command's channel (`local-socket.ts`), what p4 is (`app.ts`: its API, kinds and principals), and the
   API (`src/api/v1/`).
-- `plugins/`: everything else, one directory per plugin (`runner`, `control`).
+- `plugins/`: everything else, one directory per plugin (`runner`, `control`, `things`, `notes`, `sign-in`, `harness`:
+  the agent's runtime on a session's worker, Durable with the kinds' parts, `target-api.md` §6).
 - `test/`: tests of the base and of the whole (the topology of hosts in one process, end to end against real
   processes, the command, the release, an apply after an edit of a copy's base), their harness (`topology.ts`,
-  `support.ts`, `until.ts`, `copied.ts`) and the tests' plugins (`test/plugins/`); a plugin's own tests sit in its
+  `support.ts`, `until.ts`, `copied.ts`, `mutate.ts`: the mutation check's runner) and the tests' plugins (`test/plugins/`); a plugin's own tests sit in its
   `test/` folder.
+- `bench/`: the benches (`skeleton.ts`, `runner.ts`, `apply.ts`, `things.ts`, `harness.ts`), their result format and readings (`bench/support/`),
+  their plugins (`bench/plugins/`) and `npm run bench:compare`, the A/B of a base ref against this checkout
+  (`bench/compare/`); their tests in `bench/test/` (`npm run test:bench`).
 
-From this directory, with Node 26.3.1 or newer: `npm run check`, `npm test`; `node --conditions=source
---disable-warning=ExperimentalWarning src/bin.ts server --dir <path>` runs the server from source. A local release
+From this directory, with Node 26.3.1 or newer: `npm run check`, `npm test`, `npm run bench:compare`
+(`docs/performance.md`, "How to measure"); `node --conditions=source --disable-warning=ExperimentalWarning src/bin.ts
+server --dir <path>` runs the server from source. A local release
 (p4 built, packed and installed outside the repository as it would ship, then tested): from the repository root,
 `npm run release:p4:local -- --out /tmp/p4-release --force [--bench]`; the command is then `/tmp/p4-release/p4`.

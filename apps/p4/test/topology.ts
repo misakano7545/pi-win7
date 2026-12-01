@@ -25,11 +25,12 @@ import { openNodeSqliteDatabase } from "@earendil-works/chord/sqlite/node";
 import { type P4Principal, Server, Session } from "@earendil-works/p4/v1";
 import type { ServerRuntime } from "@earendil-works/p4/v1/server";
 import type { WorkerRuntime } from "@earendil-works/p4/v1/worker";
+import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import { InMemoryTelemetryContext } from "@earendil-works/pi-telemetry";
 import controlServer from "../plugins/control/server.ts";
 import runnerServer from "../plugins/runner/server.ts";
 import runnerWorker from "../plugins/runner/worker.ts";
-import { SERVER, workerPrincipal } from "../src/app.ts";
+import { callerKey, SERVER, workerPrincipal } from "../src/app.ts";
 import { admitRoute, serverCoreFacet } from "../src/server.ts";
 import { workerCoreFacet } from "../src/worker.ts";
 import probeServer from "./plugins/probe/server.ts";
@@ -93,6 +94,7 @@ export async function topology(context: Context, idleMs = 60_000): Promise<Topol
 	const server = createHost<P4Principal>({
 		address: Server(),
 		principal: SERVER,
+		principalKey: callerKey,
 		store,
 		telemetry,
 		readyTimeout: READY,
@@ -104,16 +106,19 @@ export async function topology(context: Context, idleMs = 60_000): Promise<Topol
 		const host = createHost<P4Principal>({
 			address,
 			principal: workerPrincipal(session),
+			principalKey: callerKey,
 			store: workerStore,
 			readyTimeout: READY,
 			onError: (error) => errors.push(error),
 		});
+		const images = await createNodePiImages({ worker: false });
 		const runtime: WorkerRuntime = {
 			session,
 			host,
 			store: workerStore,
 			dir: join(dataDir, "workers", session),
 			idleMs,
+			images,
 			close: () => void closed.push(session),
 		};
 		const facets = [{ name: "p4.worker", facet: workerCoreFacet(runtime) }, ...WORKER_PLUGINS];
@@ -141,6 +146,8 @@ export async function topology(context: Context, idleMs = 60_000): Promise<Topol
 		listening: () => undefined,
 		apply: () => Promise.reject(new Error("topology: no apply")),
 		stop: () => {},
+		// No listener: no link to close.
+		closeLinks: () => {},
 	};
 	// Chord's HTTP component without a listener: its registries are served (the probe's route, `LinkOpened`).
 	const http = createHttp(server, { onError: (error) => errors.push({ kind: "http", error }) }, context);

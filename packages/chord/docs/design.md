@@ -62,6 +62,9 @@ versions and adapters · 28 building: slices · 29 telemetry · 30 cost model ·
 | live query | rows kept current by commits: the owner's own window (`self.query`), or a named query read by any object on the store's host (`self.liveQuery`) (section 11) |
 | list | a named query or an ordered member a screen loads more of: its rows from the start of the order through one end (`self.list`, section 11; slice 14, ERNDL-1317) |
 | ordered member | rows a provider keeps in memory in a declared, total order, which lists read (`ordered(Row, { key, order })`, `self.ordered`, section 5, 11; ERNDL-1317) |
+| cached table | a table's rows kept in memory by the commit step, filed in declared indexes (`byEq`, `byPrefix`) and ordered indexes, read synchronously (`self.cache`, section 10; ERNDL-1354) |
+| `cached` member | a record of an owner's caches (rows, key, the indexes readers may read) other objects on the host read inside step checks (`cached(cachedFacts(...))`, sections 5, 6; ERNDL-1354) |
+| step check | a function a transaction declares, run in its commit step over the caches; a throw refuses the commit (section 6; ERNDL-1354) |
 | column set | the columns of a table its contract declares for other plugins' conditions and joins (`defineColumns`, section 10; slice 14) |
 | probe | one keyed statement by which a commit asks whether a written row can be in a read, before running the read again (section 10; slice 14) |
 | admission | a remote type's, or a route's, decision before anything is built or started: a typed value for the factory, or a denial (sections 3, 6; slice 14) |
@@ -629,8 +632,9 @@ drops, folds or resets.
   and links": no guest kind; what a person may reach is data, read by admissions).
 - **Links stamp principals.** A caller's own data never sets its principal.
 - **The principal key** maps a principal to its object identity (`principalKey`, default canonical JSON; cached per
-  principal object; the same function on every host). It should include connection provenance and grant revision, so
-  a revoked grant's objects are distinct from a new grant's **(carried over)**.
+  principal object; the same function on every host; a facet reads it as `host.principalKey`, §16). It should include
+  connection provenance and grant revision, so a revoked grant's objects are distinct from a new grant's **(carried
+  over)**.
 - **Principals on holds** (slice 4a; owner, 2026-10-23): a `hold` carries `principal?` and `incarnation?`. The receiver
   uses them **only on its parent link**; everywhere else they are ignored and the link's principal and peer
   incarnation apply (a tab cannot claim to be the owner; a relay overwrites what a client sent). Calls carry neither: a
@@ -702,7 +706,7 @@ export const NoteStore = local("notes.store", { version, params, members });
 | factory | `(params, principal, self)` returning every member; `(params, principal, admitted, self)` for a type with an admission (declared `admission` or ticks) | `(params, self)` returning the members |
 | arguments | validated once at the provider for every caller (compiled closed schema, R7, Q12); unknown fields rejected; passed by reference on the same host | validated the same way (Q15), never copied |
 | results | not validated; passed by reference on the same host | not validated, not copied |
-| members | state (JSON), methods (JSON plus bytes) and events (JSON) | plain-data state, methods and events (`event(schema)`), keyed, `queries` and ordered members; no `opaque`, no callbacks |
+| members | state (JSON), methods (JSON plus bytes) and events (JSON) | plain-data state, methods and events (`event(schema)`), keyed, `queries`, ordered and `cached` members; no `opaque`, no callbacks |
 | `ctx.principal` in methods | the caller | the host's principal (none on a client); references a local object makes act as the host |
 
 ```ts
@@ -720,34 +724,35 @@ host.serve(Notes, ({ session }, principal, admitted, self) => ({
 }), { admit: (params, principal) => constant(principal.kind === "owner" ? allow({ granted: ["manage"] }) : allow({})) });
 ```
 
-- **Ticks** (D149, superseding slice 15's `grantable(...)` and `flags`; decisions "Ticks replace grantable members and
-  flags", "Ticks across versions"): a remote contract declares one shape for every caller and `ticks: { name: { label?,
-  gives? } }`, what an admission may grant. `gives` names members (state, event or method) and other ticks of the same
-  contract; a member some tick gives (a **given**, or grantable, member) exists for a caller only if a granted tick
-  gives it, directly or through the ticks it gives; a member no tick gives is plain, there for everyone admitted; a
-  tick that gives nothing is a right of its own (a permission or contribution that is no member, as notes' Export).
-  Chord takes the closure: granting `manage` above grants `write` and `export` and the members they give; a tick that
-  reaches itself is refused (`notes.ticks.b.gives: a cycle of ticks (a → b → a)`, named at the tick that closes it), as
-  an unknown name or a name given twice. The label is a message as data (`MessageData`, §23: `messages.message("tickWrite")` of the plugin's
-  `defineMessages`, typed by its catalog), optional in Chord, which the access UI renders in the viewer's language
-  (decision "Flag labels are messages", 2026-11-26); declaration refuses a label that is no message (`MessageSchema`,
-  the shape only). A contract file may import its plugin's `messages.ts` (`plugin-authoring.md`, "What a plugin may
-  import"). A name is one member or one tick, never both, across the whole history (types and declaration; D153 Q5): an
-  older version's names are read by name. `TickName<C>` is the union of a contract's ticks, `GrantedName<C>` of its
-  ticks and the members they give. `ticksOf(contract)` lists the current version's ticks with their labels and what
-  they give (the things layer's Who may table reads them). A contract with ticks takes an admission (`admit` required,
-  §6). `local` contracts have none. **The types read `gives` exactly** (D183): it is absent, `undefined` or a literal
-  tuple (inline, `as const`, or `as const satisfies TickDeclaration<...>`); an optional or widened one (a
-  `TickDeclaration<"photo">` variable, a `"photo"[]`) could hold any of its names at runtime, while a provider returns
-  a builder for exactly the members a tick gives, so it is refused, its `gives` typed as the message `"declare gives as
-  a literal tuple: inline, as const, or as const satisfies TickDeclaration<...>"`; `evolve`'s `addTick`, `changeTick`
-  and `splitTick` take the same, and a union refuses (a slot that may be either name, `[choose(flag)] as const`, a
-  union of tuples, of declarations, also where one alternative is assignable to another, or of whole tick tables:
-  each alternative may give other members). A generic wrapper that declares
-  contracts for its callers (p4's `defineThing`) passes their ticks through a `const` type parameter, so the literals
-  reach `remote()`, and types that parameter as `remote`'s checked input (`Parameters<typeof remote<…, { show: D
-  }>>[1]["ticks"]`, example in `test/contracts/declare.test.ts` "let a generic wrapper ..."), so the check reaches its
-  callers.
+- **Ticks** (superseding slice 15's `grantable(...)` and `flags`; decisions "Ticks replace grantable members and
+  flags", "Ticks across versions"): a remote contract declares one shape for every caller and `ticks: { name: {
+  label?, gives? } }`, what an admission may grant. `gives` names members (state, event or method) and other ticks of
+  the same contract; a member some tick gives (a **given**, or grantable, member) exists for a caller only if a
+  granted tick gives it, directly or through the ticks it gives; a member no tick gives is plain, there for everyone
+  admitted; a tick that gives nothing is a right of its own (a permission or contribution that is no member, as notes'
+  Export). Chord takes the closure: granting `manage` above grants `write` and `export` and the members they give; a
+  tick that reaches itself is refused (`notes.ticks.b.gives: a cycle of ticks (a → b → a)`, named at the tick that
+  closes it), as an unknown name or a name given twice. The label is a message as data (`MessageData`, §23:
+  `messages.message("tickWrite")` of the plugin's `defineMessages`, typed by its catalog), optional in Chord, which
+  the access UI renders in the viewer's language (decision "Flag labels are messages", 2026-11-26); declaration
+  refuses a label that is no message (`MessageSchema`, the shape only). A contract file may import its plugin's
+  `messages.ts` (`plugin-authoring.md`, "What a plugin may import"). A name is one member or one tick, never both,
+  across the whole history (types and declaration): an older version's names are read by name. `TickName<C>` is the
+  union of a contract's ticks, `GrantedName<C>` of its ticks and the members they give, and `CurrentTicks<C>` (type
+  only) the current version's ticks with what each gives, for a helper that narrows a reference by ticks (p4's
+  `withTicks`). `ticksOf(contract)` lists the current version's ticks with their labels and what they give (the things
+  layer's Who may table reads them). A contract with ticks takes an admission (`admit` required, §6). `local`
+  contracts have none. **The types read `gives` exactly**: it is absent, `undefined` or a literal tuple (inline, `as
+  const`, or `as const satisfies TickDeclaration<...>`); an optional or widened one (a `TickDeclaration<"photo">`
+  variable, a `"photo"[]`) could hold any of its names at runtime, while a provider returns a builder for exactly the
+  members a tick gives, so it is refused, its `gives` typed as the message `"declare gives as a literal tuple: inline,
+  as const, or as const satisfies TickDeclaration<...>"`; `evolve`'s `addTick`, `changeTick` and `splitTick` take the
+  same, and a union refuses (a slot that may be either name, `[choose(flag)] as const`, a union of tuples, of
+  declarations, also where one alternative is assignable to another, or of whole tick tables: each alternative may
+  give other members). A generic wrapper that declares contracts for its callers (p4's `defineThing`) passes their
+  ticks through a `const` type parameter, so the literals reach `remote()`, and types that parameter as `remote`'s
+  checked input (`Parameters<typeof remote<…, { show: D }>>[1]["ticks"]`, example in `test/contracts/declare.test.ts`
+  "let a generic wrapper ..."), so the check reaches its callers.
 - **Followed state members** (ERNDL-1242; decisions 138, 141): `listOf(Row)` declares a list member (its value
   `{ rows: Row[], moreAfter: boolean }`) and `whileFollowed(schema)` any other state member that is costly to keep
   live; both mark the member *followed*: a holder has its value, and the provider runs the reads behind it, only while
@@ -768,7 +773,7 @@ host.serve(Notes, ({ session }, principal, admitted, self) => ({
   a declared schema is an object without a field `granted`. It is not part of the fingerprint and is never validated
   at runtime (its own fingerprint, with the contract's ticks and what they give, is what a reload's staging compares).
   `evolve`'s `admission(schema)` replaces it (the last edit of a version). `local` types have none. Section 6.
-- **Names** (owner, 2026-10-27): object type names, host kind names, document (`defineState`) and job (`defineJob`)
+- **Names** (owner, 2026-10-27): object type names, host kind names, document (`defineDocument`) and job (`defineJob`)
   names use `[a-z0-9@/._~-]`, lowercase, checked at declaration (they become SQL table names in the store, joined with `:`).
 - **Keyed state members** (owner, 2026-10-26; `local` contracts only): `members: { notes: keyed(NoteSchema) }`; the
   provider returns a keyed document handle; a consumer on the same host takes `ref.notes.at(key)` in its factory (a
@@ -792,7 +797,25 @@ host.serve(Notes, ({ session }, principal, admitted, self) => ({
   ref.rows, { first })`: the reference's member is a handle, no watchable. **Limits** (D232 6a, 6c): an ordered member
   is what the factory's own `self.ordered` returned, so a facade re-exposing a reference's ordered member is refused at
   the member check; and a list reads an ordered member through a reference, so `self.list` over the object's own
-  `self.ordered` source is refused (both also in a reload's staging). **Host-keyed members** (decision "Documents and
+  `self.ordered` source is refused (both also in a reload's staging). **`cached` members** (ERNDL-1354; `local`
+  contracts
+  only, refused in a remote one's state and events): `AccessFacts = cachedFacts({ lines: { row: LineRow, key:
+  ["workspace"], indexes: { under: byPrefix("pathText") }, ordered: { … } }, members: { … } })` declares a record of
+  named caches: each cache's row schema (a snapshot), its key and the index forms and ordered indexes readers may read
+  (the owner's own forms, checked against the row's fields); `members: { facts: cached(AccessFacts) }` the member. Its
+  node in the normal form is `{ cached: { <name>: { row, key, indexes, ordered } } }`, so an index renamed or changed
+  is another contract (contracts without one keep their fingerprints); `evolve` carries it over unchanged. The owner
+  returns `{ lines, members }`: its own `self.cache` handles by name; the member check refuses a missing or extra name,
+  anything but this attempt's own cache (a reference's read handle re-exposed included: no facade), and a cache whose
+  rows (its cached columns by type, without defaults), key, or any declared index or ordered index (by name, its form:
+  kind, columns, `eq`, `where`, order, direction) are not the facts'; the cache may have more indexes of its own. Also
+  in
+  a reload's staging. A holder's reference has a read handle per name (`ref.facts.lines`), typed by the declaration;
+  it holds no cache and has no reads of its own (a call is a `TypeError`, a property it lacks): a step check's `read`
+  (section 6) reads it, its reads typed (`get(key)` by the key, `index(name).get(...)` by the declared forms), and the
+  queries served from memory add theirs. Each read resolves through the reference's binding to the caches of the
+  instance the object serves now, so the owner's restart moves every reader to its successor's caches. **Host-keyed
+  members** (decision "Documents and
   table rows can belong to a host", 2026-11-09; spec `host-keyed/spec.md` §1): `keyed(schema, Session)` keys the member
   by addresses of a host kind; its implementation is a handle of a definition keyed by that kind (`keyed: Session`;
   another key kind fails the activation), the reference's member takes addresses (`ref.meta.at(Session({ id }))`,
@@ -806,7 +829,8 @@ host.serve(Notes, ({ session }, principal, admitted, self) => ({
   a derive, a reference member, `constant(...)`), never a getter; a method is a function `(args, ctx)` or `(ctx)`; an
   event member is an `EventSource<T>` of the attempt's own (`self.events<T>()`) or a reference's `EventMember<T>`
   (re-exposed); a `queries` member is what `self.queries` returned or a reference's `queries` member (re-exposed: a
-  facade, section 11); an ordered member is what the attempt's own `self.ordered` returned. Activation checks what the
+  facade, section 11); an ordered member is what the attempt's own `self.ordered` returned; a `cached` member an object
+  of the attempt's own `self.cache` handles by its facts' names. Activation checks what the
   factory returned (plugin code): exactly the members it exposes for what was granted (the plain ones and the granted
   ones; a given state or event member is a builder `() => …` called right after the factory, with declarations open,
   only if granted; slice 15 §1.3), methods as functions, state members as JSON watchables (a `NativeWatchable` or
@@ -859,7 +883,9 @@ host.serve(Notes, ({ session }, principal, admitted, self) => ({
 - **Providers** (`bindProvider(Type, accepts)`, L1): runs `checkAccepts` once per load and reload and keeps the
   validated mappings; per call `checkArgs(provider, method, raw, boundVersion, context)` returns a tagged value,
   `{ kind: "method"; args; result? }` (current-shape arguments and, for an old-version caller, the result mapping back)
-  or `{ kind: "call"; args; call }` (the provider's own replacement of a removed method, invoked by Chord, slice 7b). The
+  or `{ kind: "call"; args; call }` (the provider's own replacement of a removed method, invoked by Chord, slice 7b, as
+  `call(args, ctx, current)` with the object's current members, §27). The binding records whether a mapping replaces a
+  method, so only then does an attempt keep its factory's members for it. The
   binding is held only by the served type's registration and by calls in flight (GC-tested; no global strong cache).
 - **Errors** (L1, slice 3a): `ChordError` with a code and, for some codes, a reason, a closed union that is part of the
   link protocol (adding one bumps the protocol version; a receiver rejects unknown reasons; a test pins the list):
@@ -1088,12 +1114,45 @@ host.serve(Transcript, (params, principal, { mode, granted }, self) => ({ title,
   lives in a `local` store, carries the person in its arguments, and asks the person's access again on every run.
 - **Linger:** a lingering object without holders whose decision changes ends. Presence: §19. Staging: §21.
 
+### Step checks (ERNDL-1354)
+
+Problem: a permission and the write it permits must be one decision. Checked before the transaction, a revocation can
+land between the check and the write; so plugins kept a queue of their own around every such write (p4's `commitIf`).
+A transaction declares the check instead, and Chord runs it in the commit step:
+
+```ts
+self.tx(async (tx) => {
+  tx.check((read) => mayLink(read(access.facts), caller, workspace, thing) || refuse(messages.mayNotLink));
+  tx.put(t.links, { workspace, thing, of: kind });
+}, ctx);
+```
+
+- **Where it runs:** in the commit's first phase (`"check"`, before its retirements, creations and writes), against the
+  caches as adopted plus the overlay of its group's earlier steps (section 10, "Cached tables"); so a revocation
+  committed before the check's step is seen, also one in the same group. A check is a synchronous pure function of what
+  it reads: a group that rolls back runs it again when its commits run alone.
+- **What it reads:** only through `read`: `read(cache)` for one of the object's own caches, `read(ref.facts)` or
+  `read(ref.facts.links)` for another owner's (a `cached` member, section 5, typed by its facts), each a view through
+  the step. `read` and
+  its views are valid only while the check runs (`invalid/args` after). An own cache read directly shows the adopted
+  state, without the group's earlier steps: inside a check, read through `read`. A `cached` member whose owner has no
+  live instance refuses the commit `unavailable`.
+- **Synchronous:** the check runs to its end in the step. A function returning a promise is a type error (`tx.check`'s
+  callback returns `CheckResult`, which no promise is), and from untyped code its promise refuses the commit
+  `invalid/args` (its own outcome ignored, no unhandled rejection).
+- **A refusal** is any throw: the commit rejects with that error unchanged, nothing of it is written or adopted, and
+  the object stays live (no `broken`, unlike a step the store refused). Chord has no `refuse` helper: the plugin throws
+  its own error (p4's carries a message as data).
+- **A check without writes** still commits (a seq, the metadata, an outbox commit with no writes), as any commit with a
+  staged write: Chord has no read-only commit step, and a plain read outside a transaction answers what such a check
+  would without a decision to make one with.
+
 ### The factory principle
 
 ```ts
 host.serve(NoteStore, ({ session }, self) => {
-  const notes = self.state(NoteDoc);                                    // section 9
-  const index = self.state(Index);
+  const notes = self.document(NoteDoc);                                    // section 9
+  const index = self.document(Index);
   const count = self.derive([index], ([i]) => i.ids.length);           // section 12
   const watcher = self.open(async (context) => watch(dir, { signal: context.abortSignal }), (w) => w.close());   // section 13
   self.onLive(async (ctx) => { for (;;) { await sleep(HOUR, ctx); await cleanup(ctx); } });   // section 14
@@ -1170,12 +1229,18 @@ location are dropped.
   live or denied every given member is there, so a factory wires a `self.get` dependency that has not bound yet (its
   reads and calls fail `forbidden` once it binds without the grant). `granted` is the reference's own: the grant of the
   last binding it saw live, at the reference's version (review round 2); kept while it loads, waits or fails, emptied
-  by a denial, empty before the first. **An older consumer's grant** (D153 Q1) is its version's names: a tick of its
-  version when every tick it became (`tickMapping`, §27) is granted (a rename reads back under its old name, a split
-  only when all its targets are granted, a removed tick never), and its version's given members by name under the
-  current grant (`grantedAt` in `contracts/contract.ts`, one set per version and grant, kept weakly; the same on this
-  host and over a link, where the provider sends it). Member availability for an older consumer is the current grant's,
-  by name, as before. In the types given members are optional
+  by a denial, empty before the first. **An older consumer's grant** (decision "Ticks across versions"; ERNDL-1358) is
+  its version's names, by one rule: **a tick of its version counts as granted only when every member it gives there is;
+  a member removed since counts as granted when a tick that gave it is granted.** In full: a tick of its version when
+  every tick it became (`tickMapping`, §27) is granted (a rename reads back under its old name, a split only when all
+  its targets are granted, a removed tick never) and every member it gives at that version (through the ticks it gives
+  too) is granted, so a member moved to another tick takes the tick away from a holder without that tick (v1's `work`
+  gave `exec`, v2's `run` gives it: a v1 holder granted `work` alone has neither); its version's given members by name
+  under the current grant; and a given member removed since through the ticks of its version so granted that gave it (it
+  is in no current grant; the provider's replacement or mapping serves it, §27). `grantedAt` in `contracts/contract.ts`,
+  one set per version and grant, kept weakly; the same on this host and over a link, where the provider sends it
+  (`bound.granted`) and decodes the hold's calls by it, and the call's own grant check reads it. Member availability for
+  an older consumer is this set, by name. In the types given members are optional
   (`if (ref.add) await ref.add(args, ctx)`). A UI reads a held reference through its binding (`useLive`,
   `TuiScope.live`, §23), which follows the reference's state and its `granted`.
 - **References are the only indirection** (owner, 2026-10-29; supersedes 6a's member source per object and 7b's
@@ -1218,7 +1283,9 @@ location are dropped.
   waiting path, owner, 2026-10-29) (one frame, watches and derives heal, keyed pins re-pin, parked calls flush or reject, presence lists it
   again). A reference of an older version a provider accepts reads its state members through the object instance's
   shared mapping for its version (and keyed members per key), and its calls are mapped forwards and their results
-  back, or run the provider's replacement of a removed method (`checkArgs`). A reference knows its version from the
+  back, or run the provider's replacement of a removed method (`checkArgs`) with the members of the instance it runs
+  on (§27: a replacement started before a restart finishes on the old instance's, as a handler does). A reference
+  knows its version from the
   contract token it was made with; one made by outside code keeps the token its caller passed (Chord reloads no caller
   code).
 - **Members:** each state member of a reference is a watchable of the provider's member (a replica over a link);
@@ -1370,14 +1437,14 @@ list: async ({ path }, ctx) => {
 ### Definition and handles
 
 ```ts
-const Settings = defineState("settings", {
+const Settings = defineDocument("settings", {
   schema: SettingsSchema,
   version: 1,
   initial: () => ({ theme: "dark" }),
   persist: true,                                   // default: in memory
   checkpointWhen: () => true,                      // required for persisted documents; small: a base per write
 });
-const Draft = defineState("draft", {
+const Draft = defineDocument("draft", {
   schema: DraftSchema,
   version: 2,
   migrate: (old, from) => ({ body: old.text }),    // pure
@@ -1388,8 +1455,8 @@ const Draft = defineState("draft", {
 });
 
 host.serve(DraftStore, (_, self) => {               // local, empty params: may persist (P3)
-  const settings = self.state(Settings);          // THE settings document
-  const drafts = self.state(Draft);               // all Draft documents of this object
+  const settings = self.document(Settings);          // THE settings document
+  const drafts = self.document(Draft);               // all Draft documents of this object
   return {
     settings,                                      // a singleton handle is an exposable Watchable
     get: ({ conversation }, ctx) => drafts.get(conversation, ctx),
@@ -1498,7 +1565,7 @@ host.serve(DraftStore, (_, self) => {               // local, empty params: may 
 
 - A shape or meaning change raises `version` with a pure `migrate(old, from)`. A document migrates on access by the
   new definition (in memory too); the migrated base is persisted with the next commit.
-- **Schema fingerprints instead of value validation:** `defineState` computes the fingerprint of its structural schema
+- **Schema fingerprints instead of value validation:** `defineDocument` computes the fingerprint of its structural schema
   once (descriptions and titles ignored) and keeps it on the token; every document record stores the fingerprint it was
   written with (at creation, and with the new base after a `migrate`). On access Chord compares the token's fingerprint
   with the record's: the same version with a different fingerprint fails the object `broken` ("schema changed without
@@ -1540,7 +1607,7 @@ host.serve(DraftStore, (_, self) => {               // local, empty params: may 
   Why not elsewhere: a `remote` object's identity contains the principal key (provenance, grant revision), so its
   persisted documents would scatter across access paths and be orphaned after a reconnect; a shared storage key
   (`storeKey`) would put two objects with two lines on one document, so it does not exist; params would orphan data
-  on a params change. Enforced at the type level (`self.state(…, persist)` and `self.table` only in factories of
+  on a params change. Enforced at the type level (`self.document(…, persist)` and `self.table` only in factories of
   `local` types with empty params) and as a declaration error at runtime ("persist needs a stable identity: put the
   documents into a local shared store").
 - **Durable plugin state:** whatever must survive a host teardown (crash, restart, a DO eviction) is a persisted
@@ -1784,13 +1851,140 @@ Spec `host-keyed/spec.md` §2 to §5.
   is admitted only while the caller's context is live; an object that cannot read an imported
   document fails alone.
 
+### Cached tables (ERNDL-1354)
+
+Problem: a rule over several small tables (who sees what: workspaces, links, members, ticks) must answer live, for
+every screen and admission, from memory. Hand-building that cache means a loader with its own queue, a re-read of a
+workspace after every commit from sets of touched keys every write fills by hand, and an eviction policy; one write
+that forgets its touched set reaches nobody. So Chord keeps a table's rows in memory, current after every commit, and
+nobody reports what a write changed.
+
+```ts
+const links = self.cache(t.links, {                        // in the table owner's factory
+  indexes: {
+    here: byEq("workspace"),                                // the links in one workspace
+    byThing: byEq("thing"),                                 // where one thing is linked
+    under: byPrefix("path"),                                // every link under a path, its own included
+  },
+  ordered: { inOrder: { by: byEq("workspace"), order: ["sort"] } },
+});
+links.get({ workspace: "family", thing: "groceries" });     // the row, or undefined; synchronous
+links.index("here").get("family");                          // every link in Family: a ReadonlyMap by row key, complete
+links.ordered("inOrder").rows("family");                    // in the order (the live array: read it now)
+self.tx(async (tx) => tx.put(t.links, { workspace: "shop", thing: "groceries", path: "pi/shop/", sort: 1 }), ctx);
+// after the commit: links.index("here").get("shop") holds the new row; nothing else was told by hand
+
+// members by path and party: a prefix within equal values of `eq` (table index `under_for: ["partyKey", "pathText"]`)
+const members = self.cache(t.members, { indexes: { underFor: byPrefix("pathText", { eq: ["partyKey"] }) } });
+members.index("underFor").get("pi/family/", "person/ann");  // Ann's rows under Family: a prefix, then the eq values
+```
+
+- **The spec** (`store/cache.ts`, checked once in the factory, and by a reload's staging): `columns` lists the cached
+  columns (default: every scalar column; a `json(...)` column only when listed: a cache holds metadata, not content; a
+  `host(...)` column never: its rows would hold an address object each; the key always). An index is a declaration over
+  the row's own cached columns, never a function (the forms: `contracts/cache-forms.ts`): `byEq(...columns, { where?
+  })` (rows sharing these values) or `byPrefix(column, { eq?, where? })` (a row under every prefix of a `str` column
+  that ends at `/`, its own value included: `pi/a/s/` is in `pi/`, `pi/a/` and `pi/a/s/`; with `eq`, within equal
+  values of those columns, read as the prefix then their values); `where` keeps only rows whose own columns hold the
+  given values. Index columns are non-`opt` `str`, `int` or `bool` ones. So an index never depends on another table,
+  and it can be read from disk by one SQL index read. An ordered index is `{ by: byEq(...), order: [...columns],
+  direction? }`: per `byEq` entry its rows as one flat array in the order, then the key (total), one direction. There
+  is no ordered `byPrefix`: SQLite cannot serve a prefix range in another column's order (its plan sorts in a
+  temporary B-tree); a walk under a prefix is a merge of ordered `byEq` entries.
+- **Each index mirrors a table index** (`mirroredIndex`, refused without one): the primary key or a declared index
+  whose leading columns are the `byEq` columns (any order), or a `byPrefix`'s `eq` columns (any order) and then its
+  column; for an ordered index, the `by` columns, then the order and the key in sequence. Each index has its SQL read
+  (`statement(values)`): `WHERE a = ? AND b = ?` and `where`'s terms; a `/`-ending prefix as `>= p AND < next(p)`
+  (`next` increments the last code point: `str` is code-point order, never `'\uffff'`), any other prefix by equality
+  (no row has it as a `/`-ending prefix); an ordered one with `ORDER BY` its order (none when the `by` columns fix the
+  entry to one row). Chord's plan tests check `EXPLAIN` uses the mirrored index with no temporary B-tree; the
+  exactness tests use these reads as the oracle; residency loads through them.
+- **Reads** are synchronous, anywhere on the host, as of the last adopted commit: `get(key)`, `index(name).get(...
+  values)` (a `ReadonlyMap` by row key: every row of the entry, never a part), `ordered(name).rows(...values)` (in the
+  order), `size`. Both entry reads give the live structure, not a copy: the entry's map or array, changed in place at
+  each commit's adoption (never within a synchronous read); an emptied entry is dropped and a later one is a new map
+  or array, and no entry gives the shared empty one. So read it now and don't keep it across turns: call `get` or
+  `rows` again. A cache never shows half a commit; a refused or
+  rolled-back step changes nothing. Its attempt's end takes it out of the store's caches and its reads throw the
+  object's error. A step check reads a cache through `read` (`CachedRead`: the reads, no feed).
+- **The change feed:** `subscribe(listener)` on the owner's handle calls `listener(changes)` once per adopted commit
+  that changed the cache, `changes` being that commit's `{ key, before, after }` per row (rows typed as the cache's,
+  `undefined`: absent; an array the listener may keep), and returns its removal. It is called inside the commit's
+  publication (its batch), after every cache the commit changed adopted it, before the commit's watch frames go out:
+  a listener reads any cache and finds the whole commit. It may not change anything there: a `self.tx` inside it
+  rejects `invalid/reentrant` (the batch refuses reentry), so a listener that must write does it after the batch
+  (`queueMicrotask`). A listener that throws is removed and reported to the host's `onError` (`listener_error`), as a
+  watch listener; the commit stands. The load tells nothing (it is no commit): a listener subscribed in the factory
+  hears from the first commit after the load. The feed ends with the attempt: its listeners are dropped, and `subscribe` on
+  an ended cache throws the object's error; a restart's successor subscribes its own in its factory.
+  ```ts
+  const links = self.cache(t.links, { indexes: { here: byEq("workspace") } });
+  links.subscribe((changes) => {                            // once per commit that changed a link
+    for (const { before, after } of changes) moved(before?.workspace, after?.workspace);
+  });
+  ```
+- **Activation:** after the tables are prepared, inside the host data gate, before the object goes live, the cache
+  loads every row in key order, a page of 1,000 rows per statement (a bound on the load's transient memory: every row is
+  read), all in one turn of the commit queue (`ChordStore.inLine`), so no commit lands between a read and its adoption.
+  Ordered entries are built in bulk: rows appended unsorted, each entry sorted once at the end (key order is not the
+  entries' order: splicing each in would shift O(n²) slots). Then it takes its place in `store.caches`
+  (`store/caches.ts`), in the same synchronous section as its last check of its attempt's end: an attempt that ended
+  before the turn reads nothing, one that ended during a page's read files nothing more, and neither is registered.
+  A load that fails (a row the code cannot read) fails the activation `broken`, as a live query's first run does. A
+  restart's successor loads its own afresh.
+- **The commit step** (`store/cache-step.ts`), for each table a commit writes that a cache keeps current; a
+  transaction stages the read-back only when a cache keeps one of its written tables current (a table's cache is its
+  owner's, loaded before the owner went live: it exists when the owner writes). The bulk key selection decides at the
+  step:
+  1. **The changed keys.** A keyed write names its key (an `update` that assigns no cached column names none). A bulk
+     write (`updateWhere` assigning a cached column, `deleteWhere`) is preceded by `SELECT key FROM t WHERE
+     <its condition>` in the step's transaction, at its search's cost, the same condition the write then uses; a host
+     data delete selects the keys holding the address, an import names the keys it puts.
+  2. **The writes** run as before.
+  3. **The read-back**, staged after the commit's writes (`CacheRefresh`): each changed key's final row by key, one
+     prepared statement per table. The database evaluates every expression (`concat`, `replacePrefix`, `add`): there is
+     no second evaluator. An absent row is a deletion; a row equal in every cached column to its row before is no
+     change. Its text values are interned at once; each change is registered with the refresh as it is made, so a
+     read-back failing midway (a cell the code cannot read) releases what it took when the step does not stand.
+  4. **The overlay** (`store/cache-overlay.ts`): the change `{ key, before, after }`, before taken from the group's
+     earlier steps or the adopted rows, recorded per row key and per index entry under the group's backend
+     transaction. A later step of the group and a step check read through it (an index entry as the adopted one with the
+     group's rows laid over it, no copy; an ordered entry copied, the changed rows placed by binary search); a step of
+     another transaction finds it stale (the group rolled back) and drops it.
+  5. **Adoption**, after `COMMIT`, commit by commit in queue order, inside the commit's batch. Per change and index: a
+     row whose routing is unchanged (`where`, the equality and prefix columns; for an ordered index also its place in
+     the order) takes its old row's place, nothing moved; one that moves within its ordered entry shifts only the slots
+     between its old and new places; any other is unfiled from the entries of before and filed in those of after.
+     Before's interned values are released; the overlay goes with the first adoption (every step of the group ran, and
+     each change carries its rows). Once every cache of the commit adopted, the change feed tells each cache's
+     listeners (`subscribe`, below: the commit's changes to that cache, in the commit's publication; a listener reading
+     another cache finds it adopted too; the queries served from memory follow it). A refused step, alone or replayed
+     alone after its group rolled back, adopts nothing.
+  **Cost:** the changed rows, a bulk write's key search, one keyed read per changed key of a cached table; a commit
+  writing no cached table stages no cache refresh (`chord.cache.read_back` counts the keys read back; a bulk write still
+  stages its key selection, which on an uncached table selects nothing).
+- **Memory:** the key's and every index's equality and prefix text values are interned per owner (`store/interner.ts`,
+  one for the caches of an attempt: an id held by rows of several of its tables is one string), counted, released with
+  its last holder; a `byPrefix` entry holds its prefix while it exists; order columns are not interned (they form no
+  key, so a shared string would save only their duplicated text). A key of several columns, and an entry key of several
+  columns, is
+  a short text of the values' numbers (base 36, integers as digits, booleans `t` or `f`, joined by `.`), never the
+  values joined; numbers only grow, so a key of a released value names no row again. An emptied entry and an emptied
+  ordered array are released. A splice of an ordered array moves O(n) slots: each adoption counts the splices that
+  happened and the bytes they moved (`chord.cache.splices`, `chord.cache.bytes_moved`, 8 per slot; a row `where` leaves
+  out is no splice). `test/bench/cache.ts` measures the heap per row (target 300 bytes for the things layer's rows),
+  the read-back and adoption per row of an update (target 5 µs) and a load of 2 M rows (`benchmarks.md`, "Cached
+  tables").
+- **Step checks** (section 6) read caches through the overlay; **`cached` members** (section 5) let other objects on
+  the host read an owner's caches inside them.
+
 ---
 
 ## 11. Kinds of state
 
 | Kind | For | API |
 | --- | --- | --- |
-| document | data the object owns | `self.state`, `self.tx` |
+| document | data the object owns | `self.document`, `self.tx` |
 | derive | computed values | `self.derive(sources, fn)` |
 | Durable's views | the conversation view, task graph and Durable documents | `self.follow(attach)` over Durable's observers, `self.follow(over, attach)` over each runtime a registry gives (§24); feed derives and state members |
 | paged method | large or queryable collections | a method returning pages (chat history) |
@@ -1802,6 +1996,8 @@ Spec `host-keyed/spec.md` §2 to §5.
 | list | a named query a screen loads more of; backs a `listOf` member, runs only while followed | `self.list(name, [[namedQuery, args]], { first })` |
 | ordered member | rows another runtime keeps in memory in a declared order (an access index), attached while a list reads them | `ordered(Row, { key, order })`, `self.ordered(attach)` |
 | list over an ordered member | the member's rows a screen loads more of, no store read | `self.list(name, ref.rows, { first })` |
+| cached table | a table's rows in memory, current after every adopted commit, in declared indexes, read synchronously (metadata, not content; section 10) | `self.cache(table, { columns?, indexes, ordered })` |
+| `cached` member | an owner's caches, read by other objects on the host inside step checks (sections 5, 6) | `cached(cachedFacts({ ... }))`; `tx.check((read) => read(ref.facts))` |
 | plugin database | derived data only: full-text search, caches (rebuilt, never synced) | a native opened by its owner |
 
 App state lives in Chord documents; only transcript-bound data (entries, documents that fork and rewind with a
@@ -2486,7 +2682,7 @@ Decided with the owner on 2026-10-24 (decision log "Routines and jobs open point
 handling"; C3 settled this way); slice 5 builds jobs in memory, slice 6 persistence, slice 7 their reload rules.
 
 ```ts
-const ShellState = defineState("chat.shell.state", {
+const ShellState = defineDocument("chat.shell.state", {
   schema: obj({ output: str() }), version: 1, initial: () => ({ output: "" }),
 });
 const ShellJob = defineJob("chat.shell", {
@@ -2498,7 +2694,7 @@ const ShellJob = defineJob("chat.shell", {
 });
 
 host.serve(ChatStore, ({ conversation }, self) => {          // local: no principals; views filter (below)
-  const entries = self.state(ChatEntries);
+  const entries = self.document(ChatEntries);
   const shell = self.job(ShellJob, {
     run: async ({ command }, ctx) => {
       const out = new OutputBuffer({ maxLines: 2000, retain: "tail" });
@@ -2644,10 +2840,12 @@ export default defineFacet((host, self) => {         // `self` (contributions) a
   web, TUI) imports it from there; `host.load` accepts only facets typed for the host's `P`, so a factory's `principal`
   reads what it was granted. Nothing is checked at runtime: the principal a factory receives is the one the link stamped.
 - A plugin's per-host setup, **declarations only** (owner, 2026-10-26): `host.serve`, `self.contribute` (slice 8),
-  `host.references`; no natives, no documents (C16 accepted), no routines, no jobs. Everything a plugin does at runtime
-  is done through objects: shared or persisted state and standing behaviour live in a `local` store object with empty
-  params (host lifetime, its own failure domain; its dependents park while it is failed and go on when it recovers), as p2 does (its 63 facets take only
-  `host`). A facet cannot fail after `load`.
+  `host.references`, `host.principalKey(principal, context)` (the host's key function, §4, for data kept per principal
+  as remote objects are: valid for the host's life, in factories too; ERNDL-1320); no natives, no documents (C16
+  accepted), no routines, no jobs. Everything a plugin does at runtime is done through objects: shared or persisted
+  state and standing behaviour live in a `local` store object with empty params (host lifetime, its own failure domain;
+  its dependents park while it is failed and go on when it recovers), as p2 does (its 63 facets take only `host`). A
+  facet cannot fail after `load`.
 - `host.serve(Type, factory, { linger?, accepts?, admit? })` (`admit`: §6, "Admission"): `linger` (milliseconds, 0
   by default; slice 3b) keeps a live object with
   params alive that long after its last reference, so a new reference within that time reuses it with its documents
@@ -3839,9 +4037,9 @@ Decision "Slice 11's points", "Slice 11, P3" to "P9", and "Tutorial gaps" (1) (p
 - **Looks and themes** (decision "Looks and themes", 2026-11-02; `src/surfaces/`): a theme is data in one registry,
   `Themes` (version 1; `Theme`: `{ id, name, mode, colors, web?, tui? }`), with the base roles `accent`, `bg`, `fg`,
   `muted`, `error`, `warning`, `success` (apps add roles; a later role is a version bump mapping old entries from the
-  fallback theme); plugins contribute themes, never the app's base CSS or components. A principal picks one dark and
-  one light theme (`ThemeChoice`, remote on the server, a preference kept per principal key like the locale choice),
-  the system preference chooses between them; a page writes the active theme as CSS variables on `:root`
+  fallback theme); plugins contribute themes, never the app's base CSS or components. A principal picks one dark and one
+  light theme (`ThemeChoice`, remote on the server, a preference kept per the host's principal key like the locale
+  choice), the system preference chooses between them; a page writes the active theme as CSS variables on `:root`
   (`--<role>`, its `web` extras), a terminal looks a role up (`terminalColor`: true colour or the nearest of 256).
   Plugins scope their CSS with CSS modules.
 - `chord/react`: `HostProvider`, `useHold`, `useWatch`, `useRegistry`, `useRefState`, `useEvents(member, listener)`
@@ -3890,8 +4088,13 @@ draft.notice = messages.message("saved", note.title, note.at);   // { namespace:
   types from it, and a missing key, an unknown one or a wrong argument is a type error (when only strings differ,
   TypeScript may report a missing key at the first catalog's line). Values are strings or functions; `formatTime(at,
   options?)` (a `Date`, milliseconds or an ISO string; `timeStyle: "short"` by default) and `formatNumber(value,
-  options?)` use `Intl` with the locale being rendered, the platform's outside a render (a language's default
-  formatters are made once, kept in a `WeakMap` by the language).
+  options?)` use `Intl` with the locale being rendered, the platform's outside a render. A language keeps one formatter
+  per options object (ERNDL-1320; a `WeakMap` by the options object inside the `WeakMap` by the language, the defaults
+  constants kept the same way): a formatter costs about 34 µs, a format about 1 µs, so callers declare their options
+  once as a constant (`const WRITTEN = { dateStyle: "medium", timeStyle: "short" }`), and options that vary with a
+  message's params (a currency) as one constant per variant; an inline literal is a new formatter per call, collected
+  with the literal (about 7 µs more than before the cache: its `WeakMap` entry, accepted). Outside a render nothing is
+  kept (no hot path, and the platform's default locale can change, a browser's).
 - **`t` is per host** (refinement (3)): `useMessages(t)` returns `{ t, locale }` bound to the `HostProvider`'s host and
   its language; `scope.messages(t)` returns a `t` reading the host's language at each call, its change calling
   `changed`; `t.in(language)` binds to any `Language`. The plain `t(key, ...args)` renders in the language of the
@@ -3902,27 +4105,44 @@ draft.notice = messages.message("saved", note.title, note.at);   // { namespace:
   and locale, else the plugin's own; else the first catalog. Each key found further down is reported (`fallback`), a
   contributed message that throws is reported (`failed`, naming its plugin) and the chain goes on (use sites guard
   contributions, §17).
+- **A message of any namespace** (ERNDL-1320): a page renders other plugins' messages (a denial's, a tick's label, an
+  author line) with `renderMessage(message, language)`: the bound `t.render` over the declaration the namespace's
+  `defineMessages` made (its own catalogs and its first, `MessagesSource`), which its first entry in `t.translations`
+  carries (`declaration`) and the host's index keeps (`TranslationIndex.own`). The same function with the same object,
+  so it renders exactly as the plugin's `t.in(language).render` does (the chain, the fallbacks, own keys only, every
+  function inside the language's render scope, the reports). A namespace the host has no declaration of shows the key,
+  reported `unknown`: a plugin whose messages others show (a denial, a tick's label, data in state) contributes
+  `t.translations` from a facet on every client kind that shows them, even one that renders nothing else there.
+  `renderMessage` takes a `Language`: before its host follows one (`hostLanguage` is `undefined` until the follower
+  starts) the caller shows the key.
 - **Translations** (refinements (1), (2)): a registry (`chord.translations`, version 1) whose contribution is a list of
-  `{ namespace, locale, messages, override? }` (a contributor contributes once per registry, and one translation
-  plugin translates several namespaces). A plugin's own catalogs are its built-in contributions literally: each
-  rendering facet contributes `t.translations`, so the registry knows every locale offered (for the device default and
-  a settings list); `t` still renders its own catalogs if a facet forgot. The composed `TranslationIndex` keeps one
-  catalog per namespace and canonical locale: the first by plugin name wins and the other is reported
-  (`registry_conflict`), `override: true` wins over a catalog without it; an invalid locale is left out, reported;
-  `locales` lists every locale offered. Catalogs may be partial (`MessagesOf<typeof t>` is the full shape a translation
-  fills); contributions are per host, so a translation plugin keeps them in a shared file and contributes them from
-  each facet that renders. Catalogs never cross links.
+  `{ namespace, locale, messages, override?, declaration? }` (a contributor contributes once per registry, and one
+  translation plugin translates several namespaces). A plugin's own catalogs are its built-in contributions literally:
+  each rendering facet contributes `t.translations`, so the registry knows every locale offered (for the device default
+  and a settings list), and the first entry carries the namespace's declaration (`declaration`, set by `defineMessages`
+  on the first catalog's entry by position, never by a translation); `t` still renders its own catalogs if a facet
+  forgot. The composed `TranslationIndex` keeps one catalog per namespace and canonical locale: the first by plugin name
+  wins and the other is reported (`registry_conflict`), `override: true` wins over a catalog without it; an invalid
+  locale is left out, reported; `own` keeps each namespace's declaration with its plugin, as the entry carried it, in
+  the one pass over the table (the first by plugin name; a second is reported `registry_conflict`; an override, also one
+  in the plugin's own contribution, never touches it); `locales` lists every locale offered. Catalogs may be partial
+  (`MessagesOf<typeof t>` is the full shape a translation fills); contributions are per host, so a translation plugin
+  keeps them in a shared file and contributes them from each facet that renders. Catalogs never cross links.
 - **The locale:** `LocaleChoice` (remote on the server, params `{}`, per principal: `pick`, a language tag of at most 35
   characters or `null`, and `choose`), kept like the theme choice: both are a **preference** (`preferenceContract`,
-  `preferenceFacet`: one persisted document of picks by principal key, the last 10,000 choosers). A client's
+  `preferenceFacet`: one persisted document of picks by the serving host's principal key, `host.principalKey`, the last
+  10,000 choosers; ERNDL-1320: an app whose key leaves a principal's sign-in out keeps one pick per person on all their
+  devices, in one slot). A pick is stored under `~` and the key: no stored key is an array index, which an object would
+  list first and so evict first whatever its age (`"42"`). Picks stored before (under the bare canonical JSON) are never
+  read again, so every app's picks reset once with this change, and age out under the bound. A client's
   `followActiveLanguage(host, preferred, changed, report, ctx)` resolves the locale: the pick when a catalog offers it
   (or a base or another region of its language), else the first of the device's languages offered (`navigator.languages`
   on a page, followed on `languagechange`; the system locale in the terminal: the launcher's `locales`, by default
-  `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`, then `Intl`'s, passed in the bridge's start), else English (the source
-  of truth), else the first offered. The result, a `Language` (`{ locale, dir, chain, translations, report }`; `dir`
-  from the locale's likely script), is the host's page state under `chord.language`, which `useMessages` and
-  `scope.messages` follow; it changes only when the locale or the index does, nothing reloads. A page writes `lang`
-  and `dir` on its root element. Reports go to the client's `onError` once each (`{ kind: "messages", report }`).
+  `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`, then `Intl`'s, passed in the bridge's start), else English (the source of
+  truth), else the first offered. The result, a `Language` (`{ locale, dir, chain, translations, report }`; `dir` from
+  the locale's likely script), is the host's page state under `chord.language`, which `useMessages` and `scope.messages`
+  follow; it changes only when the locale or the index does, nothing reloads. A page writes `lang` and `dir` on its root
+  element. Reports go to the client's `onError` once each (`{ kind: "messages", report }`).
 - **Messages as data:** `t.message(key, ...args)` returns `MessageData<"notes", "saved">` (`{ namespace, key, params }`;
   `Message` is the link protocol's), only for keys whose arguments are JSON scalars (`MessageParam`), so a `Date`
   argument does not compile. A contract member uses `MessageSchema` (any namespace and key). Both live in the kernel's
@@ -4099,6 +4319,7 @@ Apps (p3), from the functionality map, decided per domain when p3 is designed:
 | column set (slice 14) | none | checked by column name and type when a read opens, and again when its binding changes |
 | named query (slice 14) | its contract's (the argument schemas are in the fingerprint) | as any member; edits and `accepts` for named queries are carry-over |
 | ordered member (ERNDL-1317) | its contract's (row schema, key, effective order and direction in the fingerprint) | as any member; edits and `accepts` deferred with the named queries' ([ERNDL-1318 Chord: evolve and accepts edits for ordered and queries members](https://linear.app/earendil/issue/ERNDL-1318)) |
+| `cached` member (ERNDL-1354) | its contract's (each cache's row schema, key and declared forms in the fingerprint) | as any member; `evolve` carries it over unchanged |
 | admission (slice 14) | none on the wire | `evolve`'s `admission(schema)`; a reload's staging compares its fingerprint |
 | Durable tasks and documents | `version` | Durable's `migrate` |
 | link protocol | protocol version | refused; hosts update together |
@@ -4160,7 +4381,7 @@ const accepted = checkAccepts(NotesV2, {
   the objects layer) requires, at type level and again at runtime, a mapping for every member that exists in the old
   version and changed or was removed since: changed state `(currentMember) => oldMember`, removed state `(current
   state) => oldMember` or `"refuse"` (the state the instance's caller was granted), `args: (old) => current`, `result: (current) => old`, removed methods
-  `{ call }` or `"refuse"`, changed keyed members `(current document) => old document` or `"refuse"` (mapped per key
+  `{ call }` or `"refuse"` (a changed one may take `{ call }` too; below), changed keyed members `(current document) => old document` or `"refuse"` (mapped per key
   for an older local consumer), removed keyed members `"refuse"`, changed event members `(current value) => old
   value` or `"refuse"` (section `events`, flat as every section: `{ 1: {
   events: { paddle: (current) => old } } }`; `"refuse"` refuses that version's binding, as a refused state
@@ -4177,6 +4398,28 @@ const accepted = checkAccepts(NotesV2, {
   version (the instance keeps one mapping per version while a reference of it is bound, dropped with the last one and
   at the instance's end); a mapping that throws drops that emit for that version only, reported once per failure
   episode (`event_mapping_failed { object, member, version, error }`), and is tried again at the next emit.
+- **A replacement** (`{ call }`) serves an older version's method through the current API, on the provider's host for a
+  caller on any host granted the old method (which methods a holder is granted: §7, "An older consumer's grant"; a
+  removed one a tick gave: through a tick of the holder's version that gave it; a caller without it is refused
+  `forbidden` before the replacement runs): `call(args, ctx, current)` gets the old arguments (checked against the old
+  schema) and returns the old result; `current` is the object's current methods and state members as its factory
+  returned them for the caller (the given ones it was granted; the attempt's own members, so a per-object replacement
+  reaches its own object), typed by the current version, a given member optional:
+
+  ```ts
+  const MachineV2 = evolve(MachineV1, (e) => e.removeMethod("exec").addMethod("run", RunArgs, str()));
+  host.serve(MachineV2, ({ id }) => ({ name: constant(id), run: (args, ctx) => runOn(id, args, ctx) }), {
+    accepts: { 1: { methods: { exec: { call: (args, ctx, current) => current.run({ ...args, cwd: "~" }, ctx) } } } },
+  });
+  ```
+
+  The replacement is the provider's own code: `current.run` is the factory's function, called directly, with no
+  admission, argument check or call count of its own (the call's own grant check, of the old method, ran first). So
+  the replacement passes its own `ctx` on, the handler's context the factory's methods run with: `current`'s methods
+  take exactly the type of that `ctx` (a context of its own, `withCancel(ctx).context`, is a type error). The attempt
+  keeps the members it exposed only when its provider has a replacement; they go with the attempt. A member not
+  granted is absent (`undefined`), also one named like `Object.prototype`'s: the grant's projection inherits no
+  `Object.prototype` fields (its prototype is shared, frozen and has no members).
 - **The fingerprint** is a hash (`hash64`, portable, not a security boundary) of a schema-aware, data-only normal form
   (`NORMAL_FORM_VERSION`, tied to the protocol; each member a node of its kind: `{ state }` (`{ state, followed: true }`
   for a followed one), `{ args, result }`, `{ keyed }`, `{ event }`, so a contract without keyed, event or followed
@@ -4271,7 +4514,9 @@ Chord reports traces, events and metrics through `@earendil-works/pi-telemetry`;
 - **The schema:** `CHORD_TELEMETRY_SCHEMA` (root export, `defineTelemetrySchema`) declares every span, event and metric
   Chord records with its attributes; the cost counters (`chord.data.*`, `chord.link.*`, `chord.store.*`,
   `chord.query.runs`, `chord.query.probes`, `chord.query.skips`, `chord.query.rows` (rows returned to Chord: output,
-  not what the backend scanned), `chord.cycle.visits`, `chord.follow.attaches`, `chord.derive.*`, `chord.registry.*`, `chord.contract.adapts`) are recorded
+  not what the backend scanned), `chord.cache.loaded`, `chord.cache.read_back`, `chord.cache.splices`,
+  `chord.cache.bytes_moved` (cached tables, ERNDL-1354), `chord.cycle.visits`, `chord.follow.attaches`,
+  `chord.derive.*`, `chord.registry.*`, `chord.contract.adapts`) are recorded
   through it (`chordMetrics(metrics)`: typed instruments made once per adapter's metrics object and name, a `WeakMap`;
   the NOOP metrics share one set). Ids (object labels, run ids, address keys) are span attributes only.
 - **Spans:** `chord.call` (a consumer's call of a remote member, until its reply), `chord.method` (a provider running a
@@ -4408,6 +4653,7 @@ before/after per hop: `apps/p2/docs/p3-reviews/v2-cost-model.md`.
 | a commit writing a table with reads (slice 14) | per read the skip test: a set lookup, then at most one keyed probe (about 4 µs through Chord, `benchmarks.md`); one run per read not skipped. Linear in the reads the assigned columns cannot rule out |
 | a commit a list's window follows (D61, D70) | per written row one keyed statement (`ReadPlan.paired`); per changed row a binary search for its place, a map update, a decode (rows put in) and one op; per list one flat copy of its row array and of its value's rows (the one O(n) term, the value being a JSON array readers keep: 3 to 4.5 µs per 1,000 loaded rows); no whole-value diff |
 | a change of an ordered source (ERNDL-1317) | one pass over its ops at the source and one slice of the new rows per run several ops brought (none when the change falls back to whole rows); per list over it, the splices that reach its window and at most two more, one at its length and the first past it (a comparison per row put in, to its end, and one for the first past it) and one flat copy of its rows when one did; for a change outside its window, at most two splice visits and at most one row comparison: none for a no-op, one for a single run or a change wholly behind the window; any other ops: a binary search and one slice of the new rows, then a diff of the window |
+| a commit writing a cached table (ERNDL-1354) | per bulk write one key selection by its own condition; per changed key one keyed read-back; per changed row and index: its entries replaced in place when its routing is unchanged (an ordered index: a binary search, its slot written), the slots between its places shifted when it moves within an ordered entry, else unfiled and filed (a splice out and in, O(entry) slots); counted; nothing for an `update` of no cached column; a commit writing no cached table stages no cache refresh (one map lookup per written table; a bulk write's key selection, staged, selects nothing on an uncached table) |
 | `exists` | one index probe per row tested |
 | a join | the own rows the own condition admits, one key lookup each, a sort when the order uses a partner column (a team page of 300: 0.3 ms a run) |
 | a count | every row matching its condition, on each run |

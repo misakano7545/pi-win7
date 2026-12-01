@@ -1430,8 +1430,10 @@ validation and copies the v2 kernel added around Delta.
   the next code point after its last (portable); `substr` offsets count code points; a SQLite file must use the UTF-8
   encoding (checked at open). The guide states the rule: store order differs from JS `sort()` only for U+E000-U+FFFF
   against characters above U+FFFF; sort store text with `compareText`, page with the store's cursors, use `prefix()`,
-  cut strings with `[...s].slice()` or `toWellFormed()`. Durable's strings in `StoreStorage` (`requestId`, kinds) keep
-  Durable's JSON encoding in indexed columns, so Durable stays lossless. Rejected: CESU-8 in `TEXT` (a read path of
+  cut strings with `[...s].slice()` or `toWellFormed()`. Durable's strings in `StoreStorage` (request IDs, kinds, document keys) are
+  plain text too (**superseded in part**, 2026-12-01, PR #12682; until then they kept Durable's JSON encoding): Durable
+  replaces a document key's lone surrogates where the key comes in, and refuses NUL, an empty request ID or key, and a
+  kind or request ID that is not well-formed. Rejected: CESU-8 in `TEXT` (a read path of
   special cases on best-effort SQLite behaviour; Postgres refuses it), CESU-8 in a BLOB, keeping W8.
 - **Slice 6 is split (owner, 2026-10-26):** 6a, the store with Chord's persisted documents and tables (backends,
   tables, query runner, writes, commit queue, outbox, documents engine, index definitions, migrations, export and
@@ -1653,8 +1655,8 @@ validation and copies the v2 kernel added around Delta.
   `defineTable`s, writes them with `put` (Durable replaces complete records), and reads them with the store's queries;
   the outbox, export, import, the applier and later `evolveTable` versions handle them as every table. The partial
   head index becomes a table `entry_heads` (one row per entry with a head; build, 2026-10-27, faster than an index on
-  `(conversation_id, has_head, id)`); indexed strings that must stay lossless keep
-  Durable's JSON encoding.
+  `(conversation_id, has_head, id)`); indexed strings are plain text (**superseded in
+  part**, 2026-12-01, PR #12682: they kept Durable's JSON encoding until then).
 - **Slice 6b D3: one id counter per store (owner, 2026-10-27: "a"):** the store's counter (`next_document_id`, renamed
   `next_id`; the archive manifest's `nextDocumentId` becomes `nextId`) numbers every id in the store: Durable's
   `mintId` (conversations, entries, tasks, submissions, documents) takes from it in memory, explicit ids in Durable's
@@ -4609,3 +4611,159 @@ Everything else from earlier lists is decided (see the entries above and `packag
   several ops brought are made once the whole change read as splices, so a change that falls back to whole rows copies
   none. Every change of the source's state goes through one setter, which cuts the token of an attachment the next
   state does not hold.
+
+## A message of any namespace, formatters per options, preferences by the host's key (ERNDL-1320, 2026-11-30; the main session's D280, D281, D282, D286 for the owner)
+
+- **The problem:** a page renders other plugins' messages (a denial, a tick's label, an author line), and Chord
+  rendered only through a plugin's own bound `t`. p4's hand-made renderer called catalog functions outside the
+  language (`formatTime` in the process locale: "Nov 3, 2026" for a German reader where `t` gives "03.11.2026"),
+  crashed on a contributed message that throws, read inherited keys (`constructor`) and fell back to the
+  first-inserted catalog (a pack sorting first by plugin name). Found in ERNDL-1244's round-2 review (Opus S1, Astra
+  must 3).
+- **The bound `t` over the declaration (D281 (b), D282 Q1 and its addendum, D286 must 1):** `renderMessage(message,
+  language)` calls the bound `t.render`'s own function (`renderData`) with the declaration `defineMessages` made
+  (`MessagesSource`: its own catalogs by canonical locale and its first). That object rides on the first entry of
+  `t.translations` (`Translation.declaration`, set by position, so one catalog object under two locales is marked once)
+  and the composed index keeps it per namespace (`TranslationIndex.own`, with its plugin; the first by plugin name, a
+  second reported `registry_conflict`), in the one pass over the table. Same function, same object: `renderMessage`
+  renders as `t` does by construction. Rejected: fixing p4's copy (a hand-made version of a Chord primitive); English
+  then the key; the first-inserted catalog; only the first catalog in the index (round 0: a partial override made
+  `renderMessage` fall to English where `t` takes its own catalog of the locale); rebuilding the own catalogs from a
+  contribution's rows (round 1: an override in the plugin's own contribution replaced its own catalog, and a bundle of N
+  namespaces was walked N times); positional parts for the lookup (round 1: a larger change of the shared code than
+  passing the declaration). `Translations` stays version 1: the field is optional in contributions and only Chord reads
+  `own`.
+- **A `Language` required (D282 Q2 (a)):** before a host follows a language the caller shows the key. A namespace the
+  host has no declaration of shows the key, reported `unknown`: a plugin whose messages others show contributes its
+  catalogs on every client kind that shows them (D286 should 5).
+- **Formatters per language and options object (D281, Opus S2):** a `WeakMap` by the options object inside the one by
+  the language; the defaults are constants in the same maps. A formatter costs about 34 µs, a format about 1 µs.
+  Outside a render nothing is kept (D282 Q4): no hot path, and the platform's default locale can change. **Accepted
+  cost (D286):** an options literal per call is about 7 µs slower than before (its formatter is made as before and
+  also filed under a key that dies at once); nothing tells a literal from a constant at the call, and a cache by the
+  options' content would compare them serialized (refused by the code rules). Docs point to constants, one per variant.
+- **Preferences by the host's key (D280 (a), D282 Q3 (a)):** `FacetHost.principalKey(principal, context)` exposes the
+  host's key function (valid for the host's life); `preferenceFacet` keys picks by it, so an app whose key leaves the
+  sign-in out keeps one pick per person. Rejected: per-device choices; giving remote factories the key. **Stored keys
+  (D286 must 2, D294 must 1):** every pick is stored under `~` and the host's key: an object lists array-index keys
+  (`"42"`) first, so such a chooser counted as the earliest and was evicted at once at the 10,000 bound. Round 2 kept a
+  key starting with `{` bare so default-key stores stayed readable; but a custom key that is itself JSON then met
+  another principal's old entry (an app keying profile "notes" as `{"id":"local:notes",...}` read what profile
+  "local:notes" chose before the upgrade). Old stores don't matter (Mario, D294: p4 isn't deployed; p2 and p3 lose a
+  language or theme pick once), so one rule: old picks are never read again and age out under the bound. Rejected: an
+  order list beside the picks (a splice per choice); the `{` carve-out; migrating old entries (they can't be told
+  apart from a custom JSON key).
+
+## A replacement gets the object's current members (ERNDL-1358, owner, 2026-12-01)
+
+- **The problem:** a removed method is served to older holders by the provider's replacement in `accepts`, which Chord
+  called as `call(args, ctx)`: it had the caller's arguments and the call's context, nothing of the object it runs on.
+  `accepts` is passed to `host.serve` beside the factory, not built by it, so a replacement cannot close over an
+  object's state. For an object of which there is one per thing (one `MachineV2` per machine), the replacement of
+  `exec` could not reach that machine's `run`; removing a method was unimplementable for such objects (a kind or an
+  interface removing a method, ERNDL-1346).
+- **Taken: `call(args, ctx, current)`.** `current` is the object's current methods and state members as its factory
+  returned them for the caller (`grantedImplementation`'s object: the given members it was granted), typed by the
+  current version with given members optional. It is the attempt's own object, so a per-object replacement reaches its
+  object, and a replacement started before a restart finishes on the old instance's members, as a handler does. Calls
+  through it are the provider's own code: no admission, argument check or call count (the call's grant check of the
+  old method ran first). Same on this host and over a link: the replacement always runs in the provider's attempt.
+- **The context is the call's:** the factory's methods run with the handler's `Ctx`, and the direct call builds none,
+  so `call` is generic in its context, `<X extends Context>(args, ctx: X, current)`, with `current`'s methods taking
+  `X`: a replacement passes its own `ctx` on, and another context (`withCancel(ctx).context`) is a type error, which
+  at runtime would lack the handler's `trace` and `get`. Type-only. Rejected: typing `ctx` as the handler's `Ctx<P>`
+  (`AcceptsTable` would take the principal type, and a facet host typed by its principal would no longer pass where
+  one typed by the base principal is asked for).
+- **An absent member is absent:** the object a grant exposes has a shared empty prototype of no members, so a given
+  method named `toString` not granted reads `undefined`, not `Object.prototype.toString`; it stays a fast object, as
+  one made by `{}` (`Object.create(null)` would make a dictionary-mode object). The prototype is frozen: every
+  projection shares it. A method without
+  arguments is wrapped outside the member check, whose scope a wrapper made there kept, and with it the factory's
+  whole returned object, for the attempt's life (found by this item's GC test).
+- **Methods and state, nothing else:** state too, so a method removed in favour of a state member is served by reading
+  it (`current.notes.value`); events, keyed, `queries` and ordered members stay out of the type (a replacement serves
+  a method; nobody needs them there). Rejected: methods only (that case could not be served); the whole implementation
+  typed (surface nobody uses).
+- **Kept only where needed:** an attempt keeps the object only when its provider has a replacement (`Provider.replaces`,
+  recorded once per binding from its dispatch table), in its rarely used fields; every other attempt keeps nothing more.
+  Rejected: keeping it on every attempt (a pointer and, for a type with given members, the exposed object on every
+  per-thing object, for a feature few providers use).
+- **One rule for an older holder's grant (owner):** "A tick of the holder's version counts as granted only when every
+  member it gives there is. A member removed since counts as granted when a tick that gave it is granted." Two gaps it
+  closes. A removed method a tick gave was refused `forbidden` to every older consumer, and its replacement never ran
+  (the same for a removed given state member's mapping): given members were granted by name under the current grant,
+  which a removed member is in none of. And a member moved to another tick left the older tick listed without it
+  (v1's `work` gave `exec`, v2's `run` gives it: a v1 holder granted `work` alone was shown `work` and no `exec`, so
+  code narrowing by ticks found the member missing). Applied alike by `grantedAt`, the hold's names and `bound.granted`
+  on the wire, the call's and the state member's grant checks, and a reference's last values. Rejected: documenting
+  that only a plain method's replacement runs (every p4 kind gives its methods by ticks, so removing one would be
+  unservable); granting a moved member through the older tick (it would override the provider's newer decision to put
+  it under another tick).
+
+## Cached tables (ERNDL-1354, 2026-12-01; the access model's plan, approved after five review rounds)
+
+- **The problem:** p4's things layer answers who sees what over a handful of small tables, live, for every screen and
+  admission. It hand-built the cache: an asynchronous loader with its own queue, a whole re-read of a workspace after
+  every commit from touched sets every write fills by hand (6,067 rows, 22 ms, for one write in a wide workspace; a
+  write that forgot to fill its set reached nobody), and its own eviction. Other plugins with rule-decided lists would
+  each build it again.
+- **Chord keeps the rows, the commit step keeps them current:** `self.cache(table, spec)`; the step names the changed
+  keys itself (a keyed write its key, a bulk write the keys of its condition, selected in the step before it runs), so
+  no write reports what it changed.
+- **Indexes are declarations over the row's own columns, never functions** (`byEq`, `byPrefix`, with `where` on the
+  row's own columns). A function could read another table untracked, so a change there would leave the index stale,
+  and it cannot be loaded from disk by one index read (the residency item loads every index by its SQL read). Chord
+  refuses a function, a column the cache does not hold, and a form no table index mirrors. Membership across tables is
+  the queries served from memory's (`within`), not an index's.
+- **Named "indexes"** (Mario): the plan's "drawers" are in-memory copies of a table's declared SQL indexes, so they
+  are a cache's `indexes` and read with `index(name)`.
+- **Named `byEq` and `byPrefix`,** not `eq` and `prefix`: those are the query condition builders; one function with
+  two jobs, told apart by its argument's type, was refused. `byPrefix` files at `/`, fixed: paths end their parts with
+  it; the separator is no option until a case needs another.
+- **Ordered indexes are `byEq` only:** SQLite serves an equality range in an index's order, but a prefix range ordered
+  by another column sorts in a temporary B-tree (measured with `EXPLAIN` in the plan's review); a walk under a prefix
+  merges the ordered entries of the parents it holds. One direction per ordered index, as SQL indexes and ordered
+  members have it.
+- **Read-back by key, not a JavaScript evaluator:** an `update` with an expression (`concat`, `replacePrefix`, `add`)
+  is read back from the step's transaction after the writes, so the database decides the stored values (no second
+  evaluator, as the skip test). Cost: one keyed read per changed key of a cached table; none for an `update` of no
+  cached column.
+- **Adopted after `COMMIT`, through a group's overlay before:** a group's later steps and step checks read the earlier
+  steps' changes from an overlay held per backend transaction, as list windows hold a group's run; memory adopts
+  commit by commit, inside the commit's batch, so a cache never shows half a commit and a rolled-back group adopts
+  nothing.
+- **Step checks replace a plugin's own queue:** `tx.check((read) => …)` runs before the commit's writes against the
+  adopted caches plus the overlay. Any throw refuses the commit with that error and the object stays live; Chord has no
+  `refuse` helper (a plugin throws its own, p4 one with a message as data). Inside a check, caches are read through
+  `read` (an own cache read directly shows the adopted state).
+- **`cached` members** carry the caches to other plugins on the host: a read handle resolved at each read through the
+  reference's binding, readable only through a check's `read` (and, next, the queries served from memory), so nobody
+  builds an untracked dependency on another plugin's facts; no facade re-exposes one.
+- **Memory:** text values of the key and indexes are interned with counts, one interner per owner (an attempt's
+  caches share it: the things layer's tables hold the same workspace, thing and party ids, and a pool per table cost
+  about 85 bytes per id per extra table), and keys of several columns are texts of short numbers (the prototype: 866
+  to 200 bytes per tick row from interning, 332 to 262 from short keys); numbers only grow, so a key of a released value
+  never names another row. Order columns are not interned (they form no key, so a shared string would save only their
+  duplicated text). `host(...)` columns are not cached (an
+  address object per row); a `json(...)` column only when listed. The activation loads 1,000 rows per statement inside
+  one turn of the commit queue (bounded transient memory, every row read), each ordered entry sorted once at the end
+  (key order is not the entries' order: filing one by one shifted n(n-1)/2 slots), and registers only if its attempt
+  is still live; a restart's successor loads afresh.
+- **A prefix within equality** (`byPrefix(column, { eq })`): the access model's members by path and party (who is put
+  in where under a workspace) need a prefix range within one party; one `byEq` per party, or a `where` per party, would
+  be a declaration per value. Read as the prefix then the `eq` values, mirrored by a table index on the `eq` columns
+  then the prefix column.
+- **No move when nothing an index reads changed:** an adoption replaces a row in place when its entries and its place in
+  an ordered entry are unchanged, and shifts only the slots between its places when it moves within an ordered entry.
+  Refiling every change moved about 2n slots per ordered index for an edit of a column no index reads.
+- **The facts declare the forms:** `cachedFacts({ name: { row, key, indexes?, ordered? } })`, with the owner's own
+  forms. Rows only left another plugin's reads of the owner's indexes untyped and unchecked, and an owner renaming an
+  index changed no fingerprint (its readers failed at the read instead of waiting `contract_mismatch`). The member check
+  compares the key and each declared form by name; the owner may keep more indexes of its own.
+- **A read handle has no reads of its own:** a holder's `ref.facts.links` is resolved only by a step check's `read`
+  (and the queries served from memory); a read API that throws outside them would be one more thing to refuse. Its
+  types expose nothing; from untyped code a call is a `TypeError`.
+- **Checks are synchronous:** a check runs inside the commit step; a promise returned would read after the step. Its
+  callback's return type admits no promise, and a promise from untyped code refuses the commit `invalid/args`.
+- **The feed after every cache adopted:** a commit changing two cached tables adopts both, then tells both, inside its
+  batch: a subscriber reading the other table sees the commit whole.

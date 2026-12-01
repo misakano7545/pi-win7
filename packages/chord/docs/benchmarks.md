@@ -2099,3 +2099,59 @@ The SQL list is unchanged against main (round 3: 424 against 435 µs; round 2: 4
 426; 479.5 against 479.7-479.8 KiB in each). 0.3 KiB more per list at 35 lists, where 30 lists are averaged (the
 window's object that tells its splices' rows apart, `StoredKeys`, made once per window). The one-list heap is one
 sample per run with no warm-up list to subtract, too noisy to compare (990.7 to 1,030.6 KiB over the rounds).
+
+## Messages in a language (2026-11-30; ERNDL-1320, D281, D282, D286)
+
+Script: `test/bench/messages.ts`, run from `packages/chord` with
+`node --conditions=source --experimental-strip-types --expose-gc test/bench/messages.ts` through `heavy.sh bench`
+(Node 24.4.1, Intel Core i9-13900, pinned to CPUs 0-7, peak 1-minute load 4.89). A German language over a host's
+composed catalogs (the plugin's own and a partial override pack); per case 2,000 warm runs, then 7 bursts of 10,000,
+the median µs per run (min-max). A = origin/main `de5344be5` (the same script; it has no `renderMessage`, so those rows
+are skipped), B = rw-1320 `301c05f08` (review round 2).
+
+| case | A | B |
+| --- | --- | --- |
+| `t.render`: a text | 0.098 (0.088-0.252) | 0.088 (0.077-0.181) |
+| `t.render`: a function with `formatTime`, constant options (notes' `written`) | 35.457 (34.917-36.002) | 1.191 (1.110-1.228) |
+| `t.render`: a key the override lacks (the plugin's own catalog) | 0.057 (0.056-0.436) | 0.085 (0.058-0.110) |
+| `renderMessage`: a text | | 0.052 (0.047-0.069) |
+| `renderMessage`: a function with `formatTime`, constant options | | 1.142 (1.141-1.157) |
+| `renderMessage`: a key the override lacks | | 0.065 (0.064-0.077) |
+| `formatTime`, constant options, in the language | 34.928 (34.440-70.783) | 0.969 (0.964-0.995) |
+| `formatTime`, an options literal per call, in the language | 29.580 (29.329-30.412) | 36.323 (35.560-36.761) |
+| `composeTranslations`: 64 plugins in 2 locales and a pack | 97.657 (97.578-99.889) | 100.258 (100.156-100.395) |
+
+- A message whose function formats a time with options costs about 1 µs instead of 35: the formatter is kept per
+  language and options object (a 50-note page's authors: about 60 µs a render instead of 1.8 ms).
+- `renderMessage` is the bound `t.render` over the same declaration: the text and fallback rows of both are
+  sub-microsecond (a few hundredths of a µs apart, their spreads overlapping or not); the formatted rows overlap.
+- Composing the index costs 2.6 µs more for 64 namespaces (about 40 ns each: the declaration kept in a map, read off
+  the entry in the same pass; round 1's rebuilt own catalogs walked a contribution once per namespace).
+- **An options literal per call is about 7 µs slower than before** (36.3 against 29.6 µs): each call makes its
+  formatter as before and also files it in the language's `WeakMap` under a key that dies with the call (an ephemeron
+  entry the collector processes). This is the case the docs tell callers to avoid (declare options once as a
+  constant, 1 µs); a cache by the options' content would compare them by serializing them, which the code rules refuse
+  (accepted, D286).
+
+## Cached tables (ERNDL-1354)
+
+`test/bench/cache.ts`: a links table of the things layer's shape (UUID workspaces and things, a path, a sort), cached
+with the access model's indexes (by workspace, by thing, under a path, ordered by sort per workspace). Per run: the
+load of every row (ms) and the heap it holds per row; one `updateWhere` of a workspace's rows (the step's key
+selection, read-back and adoption, µs per row); single keyed updates moving a row in its ordered index (µs per
+commit); the counters `chord.cache.read_back` and `chord.cache.bytes_moved`. Run through `heavy.sh bench`:
+
+```
+node --conditions=source --experimental-strip-types --expose-gc test/bench/cache.ts [rows] [batch]
+```
+
+Targets: at most 300 bytes per cached row of the things layer's tables, interned; an update's read-back and adoption
+at most 5 µs per row; the load of 2,000,000 rows reported with its heap. Builds no longer run benches; the numbers of
+this table come from the first daily run of it on main.
+
+| measure | target | measured |
+| --- | --- | --- |
+| heap per cached row (200,000 rows) | ≤ 300 B | first daily run |
+| `updateWhere` of 1,000 rows, per row | ≤ 5 µs | first daily run |
+| keyed update moving a row, per commit | – | first daily run |
+| load of 2,000,000 rows (ms, heap) | reported | first daily run |

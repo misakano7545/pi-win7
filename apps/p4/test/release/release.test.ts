@@ -1,11 +1,12 @@
 // The installed release: p4 as `npm run release:p4:local` built, packed and installed it outside the repository.
 // `P4_RELEASE` names the install directory; the release script sets it. Not part of `npm test`: it needs that install.
-// It checks what the package holds, the command, a session's worker forked from the release's own bundle, the page's
-// base bundle built in the install by an apply (a launched server has no sign-in to fetch the page with) that compares
-// no base (a shipped file broken after the start is not scanned, D210), and a third-party plugin written against
-// nothing but the installed API: type-checked, its own tests run on the installed `/v1/testing` (the plugin tier, and
-// end to end: the installed server with its workers forked from the release's bundle), loaded from the Pi's user root,
-// and asked over the data directory's socket.
+// It checks what the package holds, the command, a session's worker forked from the release's own bundle (fitting an
+// image with the installed pi-images and collecting after it), the page's base bundle built in the install by an apply
+// (a launched server has no sign-in to fetch the page with) that compares no base (a shipped file broken after the
+// start is not scanned, D210), and a third-party plugin written against nothing but the installed API: type-checked,
+// its own tests run on the installed `/v1/testing` (the plugin tier, and end to end: the installed server with its
+// workers forked from the release's bundle), loaded from the Pi's user root, and asked over the data directory's
+// socket.
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -45,6 +46,8 @@ describe("the installed release", () => {
 		for (const file of ["p4.js", "main.js", "worker.js", "supervisor.js", "minimum-node.js"]) {
 			assert.ok(dist.includes(file), file);
 		}
+		// The worker prepares images on its own thread: no image thread's bundle ships.
+		assert.ok(!dist.includes("node-worker.js"));
 		for (const module of ["index", "server", "worker", "testing"]) {
 			await readFile(join(PACKAGE, "dist", "src", "api", "v1", `${module}.d.ts`));
 		}
@@ -54,21 +57,22 @@ describe("the installed release", () => {
 			[],
 			"plugins ship as source only, no tests",
 		);
-		for (const plugin of ["control", "runner"]) assert.ok(plugins.includes(plugin), plugin);
+		for (const plugin of ["control", "harness", "runner"]) assert.ok(plugins.includes(plugin), plugin);
 	});
 
-	it("starts in the background, says it runs, and stops", async () => {
+	it("starts in the background, says it runs with an owner link, and stops", async () => {
 		const home = join(root, "home");
 		await mkdir(home);
 		const p4 = (...args: string[]) =>
 			run(process.execPath, [...P4, ...args], { env: { ...process.env, HOME: home } });
 		const started = await p4("--port", "0");
-		assert.match(started.stdout, /^p4 on .*, port \d+$/m);
+		// The start line ends with a fresh owner link: the release ships the sign-in plugin, which offers it.
+		assert.match(started.stdout, /^p4 on .*, port \d+\. Open http:\/\/127\.0\.0\.1:\d+\/_p4\/sign-in\/owner\/#\S+$/m);
 		assert.match((await p4("status")).stdout, /running/);
 		assert.equal((await p4("stop")).stdout.trim(), "stopped");
 	});
 
-	it("forks a session's worker from the release's own worker bundle", async () => {
+	it("forks a session's worker from the release's own bundle, which fits an image and collects after it", async () => {
 		const dataDir = join(root, "workers");
 		// The probe from the Pi's user root: its command starts a session's worker as the server.
 		await mkdir(dataDir, { mode: 0o700 });
@@ -85,6 +89,15 @@ describe("the installed release", () => {
 			const workers = children.filter(({ args }) => args.some((arg) => arg.includes("worker")));
 			assert.equal(workers.length, 1, JSON.stringify(children));
 			assert.ok(workers[0]!.args.includes(join(PACKAGE, "dist", "worker.js")), workers[0]!.args.join(" "));
+			// Its image processor collects each dropped instance with `gc()`, which only this flag gives it.
+			assert.ok(workers[0]!.args.includes("--expose-gc"), workers[0]!.args.join(" "));
+			// The bundle's own image path: the installed pi-images' wasm found from the bundle, the processor fitting with
+			// it, and its `gc()` a second after.
+			const image = await askServer(dataDir, { kind: "command", name: "probe.image" }, 60_000);
+			assert.deepEqual(image, {
+				kind: "answered",
+				answer: { kind: "answer", value: { width: 1, height: 1, collected: true } },
+			});
 		} finally {
 			await server.stop();
 		}

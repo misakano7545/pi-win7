@@ -1,7 +1,8 @@
 // p4's API v1 for server facets (`@earendil-works/p4/v1/server`): Chord's HTTP surface, the registries the base
 // serves, what a runner needs (the worker's control messages, Chord's process locks), the contract the route to session
-// workers holds (`SessionAgent`), and the token helpers sign-ins use. The built-in plugins' server contracts
-// (target-api.md §2) are added here by the items that build them.
+// workers holds (`SessionAgent`), the token helpers sign-ins use, and `checkValue` for a plugin's own trust boundary.
+// The built-in plugins' server contracts (target-api.md §2): the things layer's (`thingServer`, `Things`, `People`,
+// `OneThing`, `makeThing`, `callerOf`, `givesTo`, `abortWhenLost`); later items add theirs.
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
@@ -11,11 +12,13 @@ import {
 	type Host,
 	type Link,
 	type RouteHandle,
+	type Schema,
 } from "@earendil-works/chord";
 import type { Context } from "@earendil-works/chord/context";
 import type { HttpRequest, ListenAddress } from "@earendil-works/chord/http";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { PluginScript, RolloutHost, RolloutResult } from "@earendil-works/chord/plugins";
+import { compile, type JsonSchema, type Validator } from "@earendil-works/pi-schema";
 import type { P4Principal } from "../../app.ts";
 import type { Session } from "./index.ts";
 
@@ -36,6 +39,25 @@ export {
 	/** Takes the lock of a name (a session's), owned by the kernel for the holder's life; waits while another holds it. */
 	processLock,
 } from "@earendil-works/chord/workers/child";
+export {
+	SignInFlow,
+	type SignInProvider,
+	SignInProviders,
+	type SignInRoute,
+	SignIns,
+} from "../../../plugins/sign-in/contract.server.ts";
+export { callerOf } from "../../../plugins/things/callers.ts";
+export { abortWhenLost, givesTo, OneThing, People, Things } from "../../../plugins/things/contract.server.ts";
+export { type InterfaceHolder, thingAs } from "../../../plugins/things/thing-as.ts";
+export { thingInterface } from "../../../plugins/things/thing-interface.ts";
+export {
+	type ThingAccepts,
+	type ThingImplementArgs,
+	type ThingImplementation,
+	thingServer,
+	workspaceServer,
+} from "../../../plugins/things/thing-server.ts";
+export { makeThing, makeWorkspace } from "../../../plugins/things/things-object.ts";
 export { callerKey } from "../../app.ts";
 export * from "./control.ts";
 export { SessionAgent } from "./session-agent.ts";
@@ -81,6 +103,11 @@ export type ServerRuntime = {
 	apply(context: Context): Promise<ApplyResult>;
 	/** Stops the server, as `SIGTERM` does (the control plugin's command `stop`). */
 	stop(): void;
+	/**
+	 * Closes every open link of sign-in `signIn` (the base records each signed-in person's link under its
+	 * sign-in before any hook sees it): the sign-in plugin calls it after deleting the sign-in's row.
+	 */
+	closeLinks(signIn: string): void;
 };
 
 /** p4's bases: the page's base bundle, the server's own code, the session workers' base. */
@@ -255,3 +282,24 @@ export function matchesHash(token: string, hash: string): boolean {
 	const kept = Buffer.from(hash, "hex");
 	return given.length === kept.length && timingSafeEqual(given, kept);
 }
+
+/**
+ * Why `value` does not have `schema`'s shape (its first error, with the JSON Pointer path), or `undefined` when it
+ * does: for a trust boundary of a plugin's own (a make's input checked against a kind's schema). The schema's
+ * validator is compiled at its first check and kept while the schema lives.
+ */
+export function checkValue(schema: Schema, value: unknown): string | undefined {
+	let validator = validators.get(schema);
+	if (validator === undefined) {
+		// A Chord schema is a JSON Schema.
+		validator = compile(schema as JsonSchema);
+		validators.set(schema, validator);
+	}
+	if (validator.check(value)) return undefined;
+	// A value that failed the check has at least one error.
+	const error = validator.errors(value)[0]!;
+	return `${error.path || "/"}: ${error.message}`;
+}
+
+/** The compiled validators of the schemas checked so far, by schema. */
+const validators = new WeakMap<Schema, Validator>();

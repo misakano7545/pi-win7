@@ -1,0 +1,60 @@
+// The things layer's promised server objects (target §2, §4, §10): `Things`, through which server code of any plugin
+// makes a thing or a workspace (`makeThing`, `makeWorkspace`, typed by the kind), asks a caller's answer now and
+// whether workspaces are archived, and `People`, persons' names, a facade over the store's named query (ERNDL-1290: a
+// reader holds `People` only). Both trusted, server code only: the store they forward to checks no caller.
+
+import type { Context, Contract, FacetHost, P4Principal, Reference } from "@earendil-works/p4/v1";
+import { People, Things, ThingsStore } from "./contract.server.ts";
+import type { Source } from "./contract.ts";
+import type { ThingKind } from "./kind.ts";
+import type { Without, WorkspaceKind } from "./workspace.ts";
+
+/** Serves `Things` and `People` on `host`. */
+export function serveThingsObjects(host: FacetHost<P4Principal>): void {
+	host.serve(Things, (_params, self) => {
+		const store = self.get(ThingsStore, {});
+		return {
+			make: async (args, ctx) => ({ thing: await store.make(args, ctx) }),
+			makeWorkspace: async (args, ctx) => ({ workspace: await store.makeWorkspace(args, ctx) }),
+			answerOf: (args, ctx) => store.answerOf(args, ctx),
+			archivedOf: (args, ctx) => store.archivedOf(args, ctx),
+		};
+	});
+	host.serve(People, (_params, self) => ({ persons: self.get(ThingsStore, {}).personNames }));
+}
+
+/** What `makeThing` takes besides the kind: where, the name, the input (typed `I`), who makes it, what is left out. */
+type MakeArgs<I> = {
+	readonly workspace: string;
+	readonly name: string;
+	readonly input: I;
+	readonly by: Source;
+	readonly without?: Without;
+};
+
+/**
+ * Makes a thing of kind `Kind` as trusted server code (target §8): in `workspace`, named `name`, with `input` typed by
+ * the kind, made by `by`, the default ticks but those `without` names. Answers its id. The input is checked against the
+ * kind's schema in the store too (`checkValue`): the types serve the author, the check the wire.
+ */
+export async function makeThing<C extends Contract, I, F>(
+	things: Reference<typeof Things>,
+	Kind: ThingKind<C, I, F>,
+	args: MakeArgs<NoInfer<I>>,
+	ctx: Context,
+): Promise<{ readonly thing: string }> {
+	return things.make({ ...args, kind: Kind.name }, ctx);
+}
+
+/**
+ * Makes a workspace of workspace kind `Kind` as trusted server code (target §8): right below `workspace`, named `name`,
+ * with `input` typed by the kind, made by `by`, its default ticks but those `without` names. Answers its id.
+ */
+export async function makeWorkspace<I, R>(
+	things: Reference<typeof Things>,
+	Kind: WorkspaceKind<I, R>,
+	args: MakeArgs<NoInfer<I>>,
+	ctx: Context,
+): Promise<{ readonly workspace: string }> {
+	return things.makeWorkspace({ ...args, kind: Kind.name }, ctx);
+}

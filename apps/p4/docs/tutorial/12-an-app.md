@@ -11,10 +11,10 @@ fix she switches the skills from above off for that session only.
 
 ## What you'll learn
 
-- **Workspace family members:** your own kinds of workspace with `WorkspaceKind.familyMember` (`leaf`, `madeIn`,
-  `input`, `defaultGrants`), seeds made in `made` with `makeThing(..., { seed })`, `info.seeds`.
-- **An app view:** a family member declaring its app view as data (`app: "coding.app"`), the app's own registry of the
-  workspaces it shows (`shows`), its route (`FamilyMemberViewProps`: `{ workspace, route }`), and which view opens (the
+- **Workspace kinds:** your own kinds of workspace with `defineWorkspace` (`leaf`, `madeIn`,
+  `input`, `defaultTicks`), seeds made in `made` with `makeThing(..., { seed })`, `info.seeds`.
+- **An app view:** a workspace kind declaring its app view as data (`app: "coding.app"`), the app's own registry of the
+  workspaces it shows (`shows`), its route (`WorkspaceViewProps`: `{ workspace, route }`), and which view opens (the
   View menu).
 - **The rail:** `useChildren`, `useSessionRows` with its shells, `SessionMark`; and a third-party sidebar, "Active
   sessions", built from the same public API.
@@ -74,25 +74,25 @@ fix she switches the skills from above off for that session only.
 
 ## The concept
 
-### An app is a workspace family member with an app view
+### An app is a workspace kind with an app view
 
 **Problem.** Workspaces so far were plain ([chapter 5](05-workspaces.md)): a box for things and people. The coding app
 needs workspaces that know what they are: a project only inside Coding, with a folder; Coding seeding its shared things
 when it is made; everyone in a project allowed to start sessions without anybody ticking boxes first.
 
-**Example.** The coding plugin contributes two family members to the workspace family `things.workspace` (all
-workspaces are one family, [chapter 9](09-families-machines.md)): `coding.coding` and `coding.project`. Project
+**Example.** The coding plugin declares two workspace kinds (every workspace has the one contract `Workspace`; its
+workspace kind says what it is, [chapter 5](05-workspaces.md)): `coding.coding` and `coding.project`. Project
 declares `madeIn: ["coding.coding"]` (so "New project" appears only in Coding), a make input with the folder, and
-default grants giving everyone in a project Make for sessions and notebooks. Coding's `made` seeds the shared things;
+default ticks giving everyone in a project Make for sessions and notebooks. Coding's `made` seeds the shared things;
 a project's `made` seeds its own defaults and rules. Coding declares its app view as data, `app: "coding.app"`, and
-its page part registers that view. A project has no view of its own, and a session's own view (its transcript) comes
+its `workspacePage` registers that view. A project has no view of its own, and a session's own view (its transcript) comes
 after the inherited app in the order, so both open in the coding app, which shows them through its own registry of the
-family members it knows.
+workspace kinds it knows.
 
-**Rule.** Workspace family members differ by data (leaf, make input, `madeIn`, default grants, views) and by what
+**Rule.** Workspace kinds differ by data (leaf, make input, `madeIn`, default ticks, views) and by what
 their `made` seeds. All share the `Workspace` contract and the same workspace ticks.
 
-*The coding app's tree: each workspace family member seeds its things after its commit; the session's agent thing is
+*The coding app's tree: each workspace kind seeds its things after its commit; the session's agent thing is
 the one fixed seed.*
 
 ```mermaid
@@ -246,35 +246,33 @@ The coding plugin: `contract.ts`, `server.ts`, `web.tsx`, the project's make ste
 screens. It reuses the location picker (chapter 9), `AskForLogin` and `askForFirstLogin` (chapter 10), and the
 new-session form and session pane (chapter 11).
 
-### `coding/contract.ts`: the two family members
+### `coding/contract.ts`: the two workspace kinds
 
 ```ts
-// coding/contract.ts: the coding app's two workspace family members: Coding (shared things, projects below) and a
+// coding/contract.ts: the coding app's two workspace kinds: Coding (shared things, projects below) and a
 // project (a folder, optionally a machine and a model, that the sessions below start with; only in Coding).
 
-import { makeTick, ModelChoice, NotesKind, obj, opt, SessionWorkspace, str, WorkspaceKind } from "@earendil-works/p4/v1";
+import { defineWorkspace, makeTick, ModelChoice, NotesKind, obj, opt, SessionWorkspace, str } from "@earendil-works/p4/v1";
 
-export const Project = WorkspaceKind.familyMember("coding.project", {
-  version: 1,
+export const Project = defineWorkspace("coding.project", {
   leaf: false,
   makers: "people",
   madeIn: ["coding.coding"],
   input: obj({ folder: str(), machine: opt(str()), model: opt(ModelChoice) }),
-  defaultGrants: {
-    everyone: [makeTick(WorkspaceKind, SessionWorkspace), makeTick(NotesKind), "link", "hide", "rename"],
+  defaultTicks: {
+    everyone: [makeTick(SessionWorkspace), makeTick(NotesKind), "link", "hide", "rename"],
     agents: [makeTick(NotesKind)],
   },
   showsPeople: true,
   showsThings: true,
 });
 
-export const Coding = WorkspaceKind.familyMember("coding.coding", {
-  version: 1,
+export const Coding = defineWorkspace("coding.coding", {
   leaf: false,
   makers: "people",
   input: obj({}),
   app: "coding.app",                                     // its app view: Coding is the coding app's workspace
-  defaultGrants: { everyone: [makeTick(WorkspaceKind, Project)] },
+  defaultTicks: { everyone: [makeTick(Project)] },
 });
 ```
 
@@ -286,9 +284,9 @@ export const Coding = WorkspaceKind.familyMember("coding.coding", {
   without the page reading anything above her.
 - **Everyone in a project gets Make for sessions and notebooks, Link, Hide and Rename.** Leo can start a session in p3,
   hide what comes down into p3, rename p3's sessions. Manage people and Manage ticks go only to the project's maker
-  and whom they give them to; the declaration refuses them in `defaultGrants.agents`.
+  and whom they give them to; the declaration refuses them in `defaultTicks.agents`.
 - **`leaf: false`** lets projects hold sessions. Sessions are leaves (chapter 11).
-- **`Project` comes first** because Coding's default grants name it in `makeTick(WorkspaceKind, Project)`.
+- **`Project` comes first** because Coding's default ticks name it in `makeTick(Project)`.
 - **`NotesKind` comes from `/v1`,** like every built-in kind: the coding plugin never imports the notes plugin's files.
 
 ### `sessions.defaults`: what a new session starts with
@@ -310,7 +308,7 @@ export const SessionDefaultsKind = defineThing("sessions.defaults", {
     use: { label: m("tickUse"), for: "agents", gives: ["defaults"] },
     edit: { label: m("tickEdit"), for: "people", gives: ["defaults", "set"] },
   },
-  defaultGrants: { everyone: ["read"], agents: ["use"] },          // edit: the maker and the owner only
+  defaultTicks: { everyone: ["read"], agents: ["use"] },          // edit: the maker and the owner only
   input: obj({ defaults: SessionDefaults }),
   one: { name: "Defaults", input: { defaults: { model: null, location: null, shared: true, opensWith: null } } },
 });
@@ -319,50 +317,49 @@ export const SessionDefaultsKind = defineThing("sessions.defaults", {
 A new session's start values are read as the server (chapter 11), whatever the Agents row says; agents' Use lets a
 coordinator agent read them.
 
-### `coding/server.ts`: what each family member seeds
+### `coding/server.ts`: what each workspace kind seeds
 
 ```ts
 // coding/server.ts: what Coding and a project make after their commit. Seeds by key, so a retried `made` makes nothing
 // twice and a removed seed stays removed.
 
-import { defineFacet, InstructionsKind, MachineKind, SessionDefaultsKind, SkillsKind, SubagentsKind, CodingToolsKind, until, WorkspaceKind } from "@earendil-works/p4/v1";
-import { makeThing, OneThing, Things } from "@earendil-works/p4/v1/server";
+import { CodingToolsKind, defineFacet, InstructionsKind, SessionDefaultsKind, SkillsKind, SubagentsKind, ThisDevice, until } from "@earendil-works/p4/v1";
+import { makeThing, OneThing, Things, workspaceServer } from "@earendil-works/p4/v1/server";
 import { askForFirstLogin } from "./first-login.ts";
 import { Coding, Project } from "./contract.ts";
 
-export default defineFacet((_host, self) => {
-  self.contribute(WorkspaceKind.familyMembers.server, [
-    Coding.server({
-      /** After Coding's commit; retried until it succeeds. Seeds what every session below shares. */
-      made: async ({ workspace, by }, ctx) => {
-        const things = await ctx.get(Things, {});
-        await makeThing(things, SessionDefaultsKind, { workspace, name: "Defaults", by, seed: "defaults",
-          input: { defaults: { model: null, location: null, shared: true, opensWith: null } } }, ctx);
-        await makeThing(things, InstructionsKind, { workspace, name: "Base instructions", by, seed: "instructions", input: {} }, ctx);
-        await makeThing(things, CodingToolsKind, { workspace, name: "Coding tools", by, seed: "tools", input: {} }, ctx);
-        await makeThing(things, SubagentsKind, { workspace, name: "Subagents", by, seed: "subagents", input: {} }, ctx);
-        await makeThing(things, SkillsKind, { workspace, name: "Skills", by, seed: "skills", input: {} }, ctx);
-        // Last, so no later step can fail and retry `made` after it asked. Keyed: a retry while the request is still
-        // open answers that one; requests dedupe only open ones, so asking after it was completed would ask again.
-        await askForFirstLogin(workspace, by, ctx);
-      },
-    }),
-    Project.server({
-      /** After the project's commit; retried until it succeeds. `workspace` is the new project, `parent` Coding. */
-      made: async ({ workspace, input, by }, ctx) => {
-        const things = await ctx.get(Things, {});
-        const device = await ctx.get(OneThing, { kind: MachineKind.name });                  // This device
-        const machine = input.machine ?? (await until(device.thing, (id) => id !== "", ctx));
-        await makeThing(things, SessionDefaultsKind, { workspace, name: "Defaults", by, seed: "defaults",
-          input: { defaults: { location: { machine, folder: input.folder }, model: input.model ?? null, shared: true, opensWith: null } } }, ctx);
-        await makeThing(things, InstructionsKind, { workspace, name: "Project rules", by, seed: "rules", input: {} }, ctx);
-      },
-    }),
-  ]);
+export default defineFacet((host) => {
+  workspaceServer(host, Coding, {
+    /** After Coding's commit; retried until it succeeds. Seeds what every session below shares. */
+    made: async ({ workspace, by }, ctx) => {
+      const things = await ctx.get(Things, {});
+      await makeThing(things, SessionDefaultsKind, { workspace, name: "Defaults", by, seed: "defaults",
+        input: { defaults: { model: null, location: null, shared: true, opensWith: null } } }, ctx);
+      await makeThing(things, InstructionsKind, { workspace, name: "Base instructions", by, seed: "instructions", input: {} }, ctx);
+      await makeThing(things, CodingToolsKind, { workspace, name: "Coding tools", by, seed: "tools", input: {} }, ctx);
+      await makeThing(things, SubagentsKind, { workspace, name: "Subagents", by, seed: "subagents", input: {} }, ctx);
+      await makeThing(things, SkillsKind, { workspace, name: "Skills", by, seed: "skills", input: {} }, ctx);
+      // Last, so no later step can fail and retry `made` after it asked. Keyed: a retry while the request is still
+      // open answers that one; requests dedupe only open ones, so asking after it was completed would ask again.
+      await askForFirstLogin(workspace, by, ctx);
+    },
+  });
+  workspaceServer(host, Project, {
+    /** After the project's commit; retried until it succeeds. `workspace` is the new project, `parent` Coding. */
+    made: async ({ workspace, input, by }, ctx) => {
+      const things = await ctx.get(Things, {});
+      const device = await ctx.get(OneThing, { kind: ThisDevice.name });                   // This device
+      const machine = input.machine ?? (await until(device.thing, (id) => id !== "", ctx));
+      await makeThing(things, SessionDefaultsKind, { workspace, name: "Defaults", by, seed: "defaults",
+        input: { defaults: { location: { machine, folder: input.folder }, model: input.model ?? null, shared: true, opensWith: null } } }, ctx);
+      await makeThing(things, InstructionsKind, { workspace, name: "Project rules", by, seed: "rules", input: {} }, ctx);
+    },
+  });
 });
 ```
 
-- **One contribution for both family members:** a facet contributes once per registry.
+- **One object per workspace kind:** `workspaceServer` serves `<name>.kind` for each, so one plugin serves a workspace
+  kind (a second plugin serving it fails to load); each call serves an object of its own that contributes its hooks.
 - **`made` gets `{ workspace, parent, input, by }`:** `workspace` is the new workspace, where the seeds are linked.
 - **`OneThing { kind }`** (chapter 9) finds This device; its `thing` is `""` until it is made, so `until` waits for
   it.
@@ -375,29 +372,29 @@ export default defineFacet((_host, self) => {
 
 **Problem.** The coding app knows how to show a project and a session; a plain workspace someone makes inside Coding in
 Super Admin it can't show, and another plugin may want its own kind of workspace in the rail. **Rule.** The app decides:
-its contract declares a registry of the family members it shows, and its view names that registry in `shows`. A
-workspace whose family member isn't listed doesn't appear in the app, and its own address opens its own view.
+its contract declares a registry of the workspace kinds it shows, and its view names that registry in `shows`. A
+workspace whose workspace kind isn't listed doesn't appear in the app, and its own address opens its own view.
 
 ```tsx
-// coding/contract.web.tsx: the coding app's registry of the workspace family members it shows, one entry each.
+// coding/contract.web.tsx: the coding app's registry of the workspace kinds it shows, one entry each.
 
 import type { ComponentType } from "react";
 import { defineRegistry } from "@earendil-works/p4/v1";
 import type { AppEntry, AppRegistry, OnPiece } from "@earendil-works/p4/v1/web";
 
-/** One family member the app shows: its Pane in the app's main area, and whether the rail lists its children. */
+/** One workspace kind the app shows: its Pane in the app's main area, and whether the rail lists its children. */
 export type CodingWorkspace = AppEntry & {
   readonly Pane: ComponentType<{ workspace: string; piece: readonly string[]; onPiece: OnPiece }>;
   readonly children: boolean;
 };
 
-/** Contributed as arrays; composed into a map by family member name. */
+/** Contributed as arrays; composed into a map by workspace kind name. */
 export const CodingWorkspaces: AppRegistry<CodingWorkspace> = defineRegistry("coding.workspaces", { version: 1 });
 ```
 
-- **`AppEntry`** is `{ familyMember }`, the one field the base reads (it checks that the app shows a workspace's family
-  member and the family member of every workspace between); the rest is the app's own. An `AppRegistry<E>` takes arrays
-  of entries and composes them into a `ReadonlyMap` by family member.
+- **`AppEntry`** is `{ kind }`, the one field the base reads (it checks that the app shows a workspace's
+  workspace kind and that of every workspace between); the rest is the app's own. An `AppRegistry<E>` takes arrays
+  of entries and composes them into a `ReadonlyMap` by workspace kind.
 - **The token is page-only:** its entries carry components, so it lives in `contract.web.tsx`, not `contract.ts`. A
   plugin that wants its own workspaces in the coding app imports `CodingWorkspaces` and `CodingWorkspace` from the
   coding plugin's web contract and contributes from its own page facet.
@@ -414,8 +411,8 @@ export const CodingWorkspaces: AppRegistry<CodingWorkspace> = defineRegistry("co
 // step.
 
 import { useEffect } from "react";
-import { defineFacet, SessionWorkspace, Translations, WorkspaceKind } from "@earendil-works/p4/v1";
-import { CodeIcon, composeAppEntries, FolderIcon, HostedView, type OnPiece, pluginTitle } from "@earendil-works/p4/v1/web";
+import { defineFacet, SessionWorkspace, Translations } from "@earendil-works/p4/v1";
+import { CodeIcon, composeAppEntries, FolderIcon, HostedView, type OnPiece, pluginTitle, workspacePage } from "@earendil-works/p4/v1/web";
 import { CodingView } from "./coding-view.tsx";
 import { Coding, Project } from "./contract.ts";
 import { CodingWorkspaces } from "./contract.web.tsx";
@@ -429,14 +426,12 @@ type PaneProps = { workspace: string; piece: readonly string[]; onPiece: OnPiece
 export default defineFacet((host, self) => {
   pluginTitle(self, { title: messages.message("plugin"), Icon: CodeIcon });
   host.serve(CodingWorkspaces, { compose: composeAppEntries });   // the app serves its own registry
-  self.contribute(WorkspaceKind.familyMembers.page, [
-    Coding.page({ title: messages.message("coding"), Icon: CodeIcon,
-      views: [{ view: "coding.app", title: messages.message("app"), View: CodingView, shows: CodingWorkspaces }] }),
-    Project.page({ title: messages.message("project"), Icon: FolderIcon, Make: ProjectMake, views: [] }),
-  ]);
+  workspacePage(self, Coding, { title: messages.message("coding"), Icon: CodeIcon,
+    views: [{ view: "coding.app", title: messages.message("app"), View: CodingView, shows: CodingWorkspaces }] });
+  workspacePage(self, Project, { title: messages.message("project"), Icon: FolderIcon, Make: ProjectMake });
   self.contribute(CodingWorkspaces, [
-    { familyMember: Project.name, Pane: ProjectPane, children: true },
-    { familyMember: SessionWorkspace.name, Pane: SessionPane, children: false },
+    { kind: Project.name, Pane: ProjectPane, children: true },
+    { kind: SessionWorkspace.name, Pane: SessionPane, children: false },
   ]);
   self.contribute(Translations, messages.translations);
 });
@@ -481,7 +476,7 @@ export function ProjectMake({ workspace, onReady }: MakeProps<{ folder: string; 
 
 - **The app serves its registry:** `host.serve(CodingWorkspaces, { compose: composeAppEntries })` in the facet that
   registers the app view. `composeAppEntries` is the base's one compose: in Chord's table order (plugin name, then
-  contribution) it keeps the first entry per family member and reports each later one (`registry_conflict`), so a
+  contribution) it keeps the first entry per workspace kind and reports each later one (`registry_conflict`), so a
   third-party `sessions.session` entry can't replace the coding plugin's.
 - **The view entry has no `route`:** an app view's first segment, the workspace it opens, is the base's (it reads it to
   check what the app may open, and to resolve a guest's link without the app's code). `Project` has `views: []`:
@@ -493,7 +488,7 @@ export function ProjectMake({ workspace, onReady }: MakeProps<{ folder: string; 
 
 ### Which view opens
 
-A workspace's views come from two places: its family member's page part (`views`, as above) and family-wide views
+A workspace's views come from two places: its workspace kind's `workspacePage` (`views`, as above) and all-workspace views
 registered for every workspace (Super Admin is one, [chapter 13](13-super-admin.md)). The **View** menu in the top bar
 lists them for the workspace the page shows, plus the app view it inherits. The first match wins:
 
@@ -509,7 +504,7 @@ flowchart TB
     PREF["the remembered choice<br/><small>Anna's views preference</small>"]
     SET["Opens with<br/><small>setView, Rename's</small>"]
     APP["the inherited app<br/><small>info.app, if the app shows the path</small>"]
-    FIRST["its own view<br/><small>its family member's first</small>"]
+    FIRST["its own view<br/><small>its workspace kind's first</small>"]
     GEN["Settings<br/><small>the generic view</small>"]
   end
   Q -- "absent" --> PREF
@@ -530,9 +525,9 @@ classDef later fill:#ffffff,stroke:#9aa3ad,stroke-dasharray:4 3,color:#69707a;
 - **the address's view:** a valid `?view=`;
 - **the remembered choice:** the person's own for this workspace (a preference, with chapter 14's preferences);
 - **Opens with:** the workspace's own `setView`, under Rename;
-- **the inherited app:** the app named by `info.app`, but only if the app's registry shows this family member and the
-  family member of every workspace between (a session inside a plain workspace inside Coding isn't the coding app's);
-- **its own view:** its family member's first view;
+- **the inherited app:** the app named by `info.app`, but only if the app's registry shows this workspace kind and the
+  workspace kind of every workspace between (a session inside a plain workspace inside Coding isn't the coding app's);
+- **its own view:** its workspace kind's first view;
 - **Settings:** the generic Settings view.
 
 The resolved view is written into the address in place (`?view=coding.app`), so a copied link names its screen for
@@ -547,7 +542,7 @@ the same link, gets it with `workspace` = Coding.
 
 ### `coding/coding-view.tsx`: the rail beside what is open
 
-`CodingView` gets `FamilyMemberViewProps`: `{ workspace, route }`. `workspace` is the highest workspace the viewer is
+`CodingView` gets `WorkspaceViewProps`: `{ workspace, route }`. `workspace` is the highest workspace the viewer is
 present in on the path from Coding down to what is open: Coding for Anna; for Kim, Deploy fix itself, never a name
 above it. `route.value` is what the app opens, the first segment of its piece of the address: a workspace's id, or
 `undefined` at the app's start. That segment is the base's for every app view: the base reads it and checks it (the
@@ -558,8 +553,8 @@ address, by the order (a session opens its transcript), so Kim keeps Deploy fix 
 view takes `open` as given and never checks it itself.
 
 **The rail follows the registry.** It lists only what the app shows: at each level the workspaces right below whose
-family member the registry lists (sessions aside), expanding those whose entry has `children: true`, and the sessions
-right below each such level. A contributed family member shows and expands as a project does; a session below a
+workspace kind the registry lists (sessions aside), expanding those whose entry has `children: true`, and the sessions
+right below each such level. A contributed workspace kind shows and expands as a project does; a session below a
 workspace the app doesn't show (a plain workspace inside p3) never appears, since it would open its own view.
 
 ```tsx
@@ -567,9 +562,9 @@ workspace the app doesn't show (a plain workspace inside p3) never appears, sinc
 // route opens: that workspace's Pane from the registry, or the app's start.
 
 import { type ReactNode, useState } from "react";
-import { mayMake, SessionWorkspace, WorkspaceKind } from "@earendil-works/p4/v1";
+import { mayMake, SessionWorkspace } from "@earendil-works/p4/v1";
 import {
-  type FamilyMemberViewProps, SessionMark, SettingsButton, useAction, useChildren, useMessages, useRegistry, useSessionRows,
+  type WorkspaceViewProps, SessionMark, SettingsButton, useAction, useChildren, useMessages, useRegistry, useSessionRows,
   useSheet, useWatch, useWorkspace, type ViewRoute,
 } from "@earendil-works/p4/v1/web";
 import { type CodingWorkspace, CodingWorkspaces } from "./contract.web.tsx";
@@ -582,7 +577,7 @@ type Open = string | undefined;
 type Entries = ReadonlyMap<string, CodingWorkspace>;
 type OnOpen = (id: string) => void;
 
-export function CodingView({ workspace, route }: FamilyMemberViewProps<Open>) {
+export function CodingView({ workspace, route }: WorkspaceViewProps<Open>) {
   const { t } = useMessages(messages);
   const entries = useRegistry(CodingWorkspaces);             // undefined while the registry loads
   if (entries === undefined) return <p>{t("loading")}</p>;
@@ -608,11 +603,11 @@ function Start({ workspace, onOpen }: { workspace: string; onOpen: OnOpen }) {
   );
 }
 
-/** What the route opens: its family member's entry in the registry, given the rest of the piece. */
+/** What the route opens: its workspace kind's entry in the registry, given the rest of the piece. */
 function OpenPane({ open, route, entries }: { open: string; route: ViewRoute<Open>; entries: Entries }) {
   const held = useWorkspace(open);
   const info = useWatch(held.kind === "ready" ? held.ref.info : undefined);
-  const entry = info === undefined ? undefined : entries.get(info.familyMember);
+  const entry = info === undefined ? undefined : entries.get(info.kind);
   if (entry === undefined) return null;                       // loading: the base checked that the app shows it
   return (
     <entry.Pane workspace={open} piece={route.inner}
@@ -624,13 +619,13 @@ function OpenPane({ open, route, entries }: { open: string; route: ViewRoute<Ope
 function Level({ workspace, entries, onOpen }: { workspace: string; entries: Entries; onOpen: OnOpen }) {
   const { t } = useMessages(messages);
   const shown = [...entries.keys()].filter((name) => name !== SessionWorkspace.name);
-  const children = useChildren(workspace, { familyMembers: shown, archived: false });
+  const children = useChildren(workspace, { kinds: shown, archived: false });
   const action = useAction();
   return (
     <ul>
       {children.kind === "ready" && children.rows.map((row) => (
         <WorkspaceRow key={row.workspace} workspace={row.workspace} name={row.name}
-          expands={entries.get(row.familyMember)?.children === true} entries={entries} onOpen={onOpen}>
+          expands={entries.get(row.kind)?.children === true} entries={entries} onOpen={onOpen}>
           {row.seeds.kind === "seeding" && <small>{t("settingUp")}</small>}
           {row.seeds.kind === "failed" && <small role="alert">{t("setupFailed", row.seeds.error)}</small>}
         </WorkspaceRow>
@@ -687,7 +682,7 @@ function NewSession({ workspace, onOpen }: { workspace: string; onOpen: OnOpen }
   const held = useWorkspace(workspace);
   const makes = useWatch(held.kind === "ready" ? held.ref.makes : undefined);
   const sheet = useSheet();
-  if (makes === undefined || !mayMake(makes, WorkspaceKind, SessionWorkspace)) return null;
+  if (makes === undefined || !mayMake(makes, SessionWorkspace)) return null;
   return (
     <>
       <button aria-label={t("newSession")} onClick={() => sheet.open("new-session")}>+</button>
@@ -759,8 +754,8 @@ function subscribeWide(changed: () => void): () => void {
   `SettingsButton` for the app's workspace. It is never a settings screen: `/w/<coding>?view=coding.app` always means
   this screen, and only a reader present in Coding reaches it (a project-only reader's links always name what they
   open).
-- **`useChildren(level, { familyMembers, archived: false })`** lists the workspaces right below whose family member the
-  registry shows, for whoever is present in them: rows `{ workspace, familyMember, name, archived, seeds }`, paged.
+- **`useChildren(level, { kinds, archived: false })`** lists the workspaces right below whose workspace kind the
+  registry shows, for whoever is present in them: rows `{ workspace, kind, name, archived, seeds }`, paged.
 - **`useSessionRows(workspace, { archived, depth, since })`** gives `rows`, `shells`, `count`, `moreAfter` (one end flag
   per list: `{ list, shells }`), `more(list, ctx)` and `markRead(session, conversation, through, ctx)`. One per level,
   `depth: 1`, each with its own paging.
@@ -786,7 +781,7 @@ function subscribeWide(changed: () => void): () => void {
 // Each control reads the nearest thing and writes the one at its level.
 
 import { useState } from "react";
-import { LoginKind, mayMake, SessionDefaultsKind, withGranted } from "@earendil-works/p4/v1";
+import { mayMake, ModelProviderV1, SessionDefaultsKind, withTicks } from "@earendil-works/p4/v1";
 import {
   AddThing, FromLabel, ModelPicker, useAction, useHere, useMakeIn, useMessages, useNearest, useNewSessionModels, useWatch, useWorkspace,
 } from "@earendil-works/p4/v1/web";
@@ -821,7 +816,7 @@ function DefaultsRow({ level }: { level: string }) {
   const nearest = useNearest(SessionDefaultsKind, level);
   const here = useHere(SessionDefaultsKind, level);
   const found = nearest.kind === "found" ? nearest : undefined;
-  const defaults = useWatch(found && withGranted(found.ref, "defaults")?.defaults);
+  const defaults = useWatch(found && withTicks(found.ref, "read")?.defaults);
   const held = useWorkspace(level);                 // loading | denied | ready { ref }
   const ws = held.kind === "ready" ? held.ref : undefined;
   const makes = useWatch(ws?.makes);
@@ -831,9 +826,9 @@ function DefaultsRow({ level }: { level: string }) {
   if (nearest.kind === "unavailable") return <p>{t("defaults")}: {t("setNearerBySomeoneElse")}</p>;   // rule 1
   if (found === undefined || defaults === undefined) return <p>{t("defaults")}: {t("noDefaults")}</p>;
   const own = here.kind === "found" ? here : undefined;
-  const set = own && withGranted(own.ref, "set");                                         // Edit on the one here
+  const set = own && withTicks(own.ref, "edit");                                          // Edit on the one here
   const override = here.kind === "none" && makes !== undefined && mayMake(makes, SessionDefaultsKind);   // Make here; not while loading
-  const unlink = own && ws && withGranted(ws, "unlinkThing");                             // Link here
+  const unlink = own && ws && withTicks(ws, "link");                                      // Link here
   const write = (next: typeof defaults) =>
     action.run((ctx) =>
       set !== undefined
@@ -855,19 +850,19 @@ function DefaultsRow({ level }: { level: string }) {
   );
 }
 
-/** Coding's logins: add one through a login family member's sign-in, or ask someone who may. */
+/** Coding's logins: add one through a model provider kind's sign-in, or ask someone who may. */
 function LoginsRow({ coding }: { coding: string }) {
   const { t } = useMessages(messages);
   const held = useWorkspace(coding);                // loading | denied | ready { ref }
   const ws = held.kind === "ready" ? held.ref : undefined;
   const makes = useWatch(ws?.makes);
   const [adding, setAdding] = useState(false);
-  const mayAdd = (makes !== undefined && mayMake(makes, LoginKind)) || (ws !== undefined && withGranted(ws, "linkThing") !== undefined);
+  const mayAdd = (makes !== undefined && mayMake(makes, ModelProviderV1)) || (ws !== undefined && withTicks(ws, "link") !== undefined);
   return (
     <section>
       <h3>{t("logins")}</h3>
       {mayAdd ? <button onClick={() => setAdding(true)}>{t("addLogin")}</button> : <AskForLogin workspace={coding} />}
-      {adding && <AddThing workspace={coding} kinds={[LoginKind]} onAdded={() => setAdding(false)} onClose={() => setAdding(false)} />}
+      {adding && <AddThing workspace={coding} of={ModelProviderV1} onAdded={() => setAdding(false)} onClose={() => setAdding(false)} />}
     </section>
   );
 }
@@ -903,7 +898,7 @@ const managed = useManagedThings(workspace, { from: "above" });   // denied unle
 const above = managed.kind === "ready" ? managed : things;        // a manager sees bare rows too; others what they may use
 
 // after `ws` and chapter 7's `share` state are declared, before the ready check:
-const manageTicks = ws !== undefined && withGranted(ws, "setTick") !== undefined;   // Who may opens on a bare row only so
+const manageTicks = ws !== undefined && withTicks(ws, "manageTicks") !== undefined;   // Who may opens on a bare row only so
 // The open Share modal's row, if it is still listed.
 const shared = above.kind === "ready" ? above.rows.find((row) => row.thing === share) : undefined;
 
@@ -917,7 +912,7 @@ const shared = above.kind === "ready" ? above.rows.find((row) => row.thing === s
 ```
 
 - **The management listing** gives Hide, Link and Manage ticks holders a bare row for everything here, `{ thing, kind,
-  familyMember, name, from, hidden, available, letIn }`, also for things they aren't let in on. A bare row carries no
+  implements, name, from, hidden, available, letIn }`, also for things they aren't let in on. A bare row carries no
   members and opens no reference; `Workspace.hideThing` is the write.
 - **Both lists are held:** hooks can't be called conditionally, and `useManagedThings` answers `denied` for a caller
   without those ticks, who keeps chapter 5's list. Paging (`above.more`) stays as it was.
@@ -934,7 +929,7 @@ lists Deploy fix (working) and Hello world (failed) from both projects; clicking
 list. **Rule.** Everything the rail reads is public API: `useSessionRows` (the sessions plugin's `SessionRows`),
 `useChildren`, `useManagedThings`, `SessionMark`, `Transcript`. A plugin builds its own sidebar from them, with the same
 admission rule: sessions the reader isn't let in on stay shells and never show activity. The plugin registers its view
-for every workspace with `workspaceView(self, { view, title, View, route })`, one of the family-wide views of "Which
+for every workspace with `workspaceView(self, { view, title, View, route })`, one of the all-workspace views of "Which
 view opens" above; chapter 13 builds Super Admin the same way. Which session is selected is the view's own piece of
 the address, so a copied link opens it with the same session selected, and Back steps back through the selections.
 
@@ -975,7 +970,7 @@ export default defineFacet((_host, self) => {
 // transcript of the one selected.
 import { MAIN_CONVERSATION } from "@earendil-works/p4/v1";
 import {
-  type FamilyMemberViewProps, FromLabel, type RouteShape, SessionMark, Transcript, useAction, useMessages, useSessionRows,
+  type WorkspaceViewProps, FromLabel, type RouteShape, SessionMark, Transcript, useAction, useMessages, useSessionRows,
 } from "@earendil-works/p4/v1/web";
 import { messages } from "./messages.ts";
 
@@ -987,7 +982,7 @@ export const selectedSession: RouteShape<string | undefined> = {
 };
 
 /** The view; `workspace` is where it is opened, `route.value` the selected session. */
-export function ActiveSessions({ workspace, route }: FamilyMemberViewProps<string | undefined>) {
+export function ActiveSessions({ workspace, route }: WorkspaceViewProps<string | undefined>) {
   const { t } = useMessages(messages);
   const rows = useSessionRows(workspace, { archived: false, depth: 0, since: 0 });
   const selected = route.value;
@@ -1018,7 +1013,7 @@ export function ActiveSessions({ workspace, route }: FamilyMemberViewProps<strin
 
 Its `messages.ts` holds `active: "Active sessions"` and `more: "More"`.
 
-- **A family-wide view gets `FamilyMemberViewProps`,** `{ workspace, route }`, like a family member's views. Its
+- **A all-workspace view gets `WorkspaceViewProps`,** `{ workspace, route }`, like a workspace kind's views. Its
   `route` follows the `RouteShape` it registered: `parse` reads its own segments (a malformed piece falls back to the
   start with a replace), `format` writes them, and `route.go` makes a history entry through whatever hosts the view:
   the page full page, or a Super Admin tab (`/w.<coding>~v.acme.active/<deploy-fix>`). The view never writes the address
@@ -1041,12 +1036,12 @@ Its `messages.ts` holds `active: "Active sessions"` and `more: "More"`.
 ## What happens when ...
 
 **Anna makes the coding app and p3.**
-1. In Super Admin, on Pi's node, "New" lists the workspace family members `makes` offers Anna: Coding (no `madeIn`),
+1. In Super Admin, on Pi's node, "New" lists the workspace kinds `makes` offers Anna: Coding (no `madeIn`),
    not Project (`madeIn: ["coding.coding"]`). She makes Coding; its commit puts her in with every workspace tick.
 2. Coding's `made` seeds Defaults, Base instructions, Coding tools, Subagents and Skills, each by key, then asks for the
    first login. If the server dies after Coding tools, the retry answers the first three as `existing` and goes on.
 3. Anna presses "New project" in Coding: `ProjectMake` hands `{ folder: "~/p3-things", machine }`. The commit makes
-   p3 with Project's default grants. Its `made` seeds p3's Defaults (that folder, This device) and Project rules. Until
+   p3 with Project's default ticks. Its `made` seeds p3's Defaults (that folder, This device) and Project rules. Until
    `made` returns, the rail shows p3 "setting up…".
 
 **Leo opens the coding app.** Anna put Leo into Coding by name (chapter 6), so he is present there. The view's
@@ -1077,22 +1072,22 @@ and its prompt section goes. Every other session keeps the skills.
 
 | API | What it does |
 |---|---|
-| `WorkspaceKind.familyMember(name, { leaf, madeIn, makers, input, defaultGrants, showsPeople, showsThings })` | a kind of workspace ([reference](16-reference.md)) |
-| `Family.server({ made })` for a workspace family member | seeds after the commit, retried until done |
+| `defineWorkspace(name, { leaf, madeIn, makers, input, defaultTicks, showsPeople, showsThings })` | a kind of workspace ([reference](16-reference.md)) |
+| `workspaceServer(host, WorkspaceKind, { made })` | seeds after the commit, retried until done |
 | `makeThing(..., { seed })`, `info.seeds` | retry-safe seeds; seeding, ready (with waiting kinds) or failed |
-| `app: "<viewId>"` on the family member, `info.app` | its app view as data; the workspaces below inherit it |
-| page part `views: [{ view, title, View, route?, shows? }]`, `FamilyMemberViewProps` (`{ workspace, route }`) | a family member's views; an app view names the registry of what it shows |
+| `app: "<viewId>"` on the workspace kind, `info.app` | its app view as data; the workspaces below inherit it |
+| `workspacePage`'s `views: [{ view, title, View, route?, shows? }]`, `WorkspaceViewProps` (`{ workspace, route }`) | a workspace kind's views; an app view names the registry of what it shows |
 | `AppRegistry<E>` of `AppEntry` entries with a `Pane`, `shows`, `host.serve(R, { compose: composeAppEntries })` | the workspaces an app shows, each drawn by its `Pane` with its piece; served by the app |
 | the View menu and its order | the address's view, the remembered choice, Opens with, the inherited app, its own view, Settings |
 | `route.value`, `route.go`, `route.inner`; `RouteShape { parse, format }` | a view's piece of the address, through its host; Back steps through it |
 | `HostedView { target, view, piece, onPiece }` | shows a registered view inside another, with its piece (the session view in the app) |
-| `useChildren(workspace, { familyMembers, archived })` | workspaces right below, with their seeds state: the rail's levels |
+| `useChildren(workspace, { kinds, archived })` | workspaces right below, with their seeds state: the rail's levels |
 | `useSheet()` (`open`, `isOpen`, `finish`) | a sheet in the history: Back closes it first; `finish` pops it before navigating |
 | `useSessionRows(workspace, { archived, depth, since })` | the rail's live lists: rows, shells, count, and `markRead`; public, so any plugin builds its own sidebar |
 | `useSessionRowsOf(workspace, sessions)` | a given set of sessions (an app's pins), paged like the rail's lists |
 | `SessionMark { row }` | a session's status mark |
 | `SessionDefaultsKind` | what a new session starts with; `stacking: "nearest"` |
-| `workspaceView(self, { view, title, View, route })` | a view on every workspace, of any family member (a third-party sidebar) |
+| `workspaceView(self, { view, title, View, route })` | a view on every workspace, of any workspace kind (a third-party sidebar) |
 | `useNearest(Kind, workspace)` | read the effective thing: `found`, `unavailable` or `none` |
 | `useManagedThings(workspace, filter)` | the management listing: bare rows for Hide, Link and Manage ticks holders |
 

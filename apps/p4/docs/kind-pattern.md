@@ -126,7 +126,7 @@ examples".
 ## 3. Declaring the kind (`kind.ts`)
 
 **Worked example: notes.** The whole declaration is `notes/kind.ts:61-89` (`NotesKind`): its plain members and
-Write's, the one tick, the default grants, the setting. Above it stand its schemas, each with its type
+Write's, the one tick, the default ticks, the setting. Above it stand its schemas, each with its type
 (`notes/kind.ts:14-48`), and the list of what the tick gives (`notes/kind.ts:54`, `NOTES_WRITES`), which the kind, the
 view and the worker all use. Below it, the contract every holder imports: `notes/kind.ts:92`.
 
@@ -144,7 +144,7 @@ export const NotesKind = defineThing("notes.notes", {
 		// Members no tick gives (`name`, `order`, `list`, `more`, `page`) are there for everyone let in: reading.
 		write: { label: messages.message("tickWrite"), gives: NOTES_WRITES },
 	},
-	defaultGrants: { everyone: ["write"], agents: ["write"], guests: [] },
+	defaultTicks: { everyone: ["write"], agents: ["write"], guests: [] },
 	settings: ["order"],
 });
 
@@ -160,9 +160,9 @@ export const Notes = NotesKind.contract;
 | `workspaces`, `stacking` | stated only when not the default (`"many"`, `"all"`). With `"all"` the part and the views handle several things; with `"nearest"` the part reads the last thing it gets | `files/kind.ts:52-53` (`"one"`, `"nearest"`) |
 | members | plain members are what everyone let in may have: reads, and methods that change nothing stored. Say so in one comment in `ticks`, naming them (guide 1.13) | `notes/kind.ts:82-83` |
 | `ticks` | named as verbs, never like a member (guide 1.11); each a `label` from `messages.ts` (`tick<Name>`); `for` only when not all; a tick's `gives` is an exported `as const` list when the view or the worker narrows by it; a tick without `gives` is a flag tick | one tick: `notes/kind.ts:84`; two: `checklist/kind.ts:37-41`; flag ticks and a people-only tick: `canvas/kind.ts:144-151`; agents-only flag ticks: `tools/kind.ts:14-19`; a member in two ticks: `terminals/kind.ts:68-74` |
-| `defaultGrants` | `everyone`, `agents`: what a new link starts with; `[]` lets the party in with no tick. `guests` decided on purpose and written down: no key (not let in) or `[]` (plain members) (guide 2.3, 2.4) | `notes/kind.ts:86`; `environments/kind.ts:45` (`everyone: []`) |
+| `defaultTicks` | `everyone`, `agents`: what a new link starts with; `[]` lets the party in with no tick. `guests` decided on purpose and written down: no key (not let in) or `[]` (plain members) (guide 2.3, 2.4) | `notes/kind.ts:86`; `environments/kind.ts:45` (`everyone: []`) |
 | `settings` | names of state members; changed only through `configure` (section 7) | `notes/kind.ts:88`; `prompt/instructions-kind.ts:36` |
-| `create.input` | the schema of what the create step hands over; the store checks it before the hook runs; the hook checks only what the schema cannot say (a family type's own settings). A kind without one takes no input | `providers/kind.ts:61` with its hook `providers/server.ts:65-71`; `environments/kind.ts:40` with `environments/machines.ts:138-152` |
+| `create.input` | the schema of what the create step hands over; the store checks it before the hook runs; the hook checks only what the schema cannot say (a machine kind's own settings). A kind without one takes no input | `providers/kind.ts:61` with its hook `providers/server.ts:65-71`; `environments/kind.ts:40` with `environments/machines.ts:138-152` |
 | `ticksVersion`, `migrateTicks` | absent until a tick name changes meaning (guide 1.3 to 1.6). The ticks are the Chord contract's too (Chord D149), so any change of a tick (added, removed, renamed, another `gives`) changes the contract's fingerprint, as a member change does: holders of the old code wait `contract_mismatch` until they reload | `canvas/kind.ts:153-154`, tested in `canvas/test/server.test.ts`; `things/test/migration.test.ts` |
 | the contract | `export const <Thing> = <Thing>Kind.contract`, the name every holder imports | all |
 
@@ -176,12 +176,18 @@ export const Notes = NotesKind.contract;
   against the schema before the kind's `create` hook runs. Without a `Create` component the dialog hands over no
   input, and a required schema refuses the make. Example: `sessions/web.tsx:15`, `sessions/new-session.tsx:28-31`. A
   kind without `create.input` needs none (notes).
-- **A family** (machine, login: decision 117) is an ordinary kind whose plugin also owns a registry of types; the
-  type's plugin contributes label, settings schema and implementation and declares no ticks. Example:
-  `environments/contract.server.ts:98-111` (`MachineType`, `MachineTypes`), the first type
-  `environments/this-device.ts:26-39`.
-- **A workspace kind** is declared with `defineWorkspace` and gets the workspace ticks beside its own. Example:
-  `sessions/kind.ts:29-60`.
+- **An interface, and kinds implementing it** (machine, model provider, vault; p4's things-decisions 184, replacing
+  p3's families of decision 117). In p4 an interface (`defineInterface`) is a contract that kinds from any plugin
+  implement (`defineThing(name, { implements, ... })`): each implementing kind is an ordinary kind with its own store,
+  views, Settings, Make, part and ticks, its contract the interface's members merged with its own; its owner registers
+  the interface (`thingInterface`) and consumers hold things through it (`thingAs`) without naming a kind. On main p3
+  still has a family's registry of types (`environments/contract.server.ts:98-111`, `MachineType`, `MachineTypes`;
+  `environments/this-device.ts:26-39`); p4 has no such registry. Rules and API: `target-api.md` section 7.
+- **A workspace kind** is declared with `defineWorkspace` and gets the workspace ticks. In p4 (things-decisions 185) a
+  workspace is no thing: its line is in `things.workspaces`, its workspace kind is data with hooks (`workspaceServer`)
+  and a look (`workspacePage`), its custom state in fixed things inside it. Thing kinds and workspace kinds share one
+  hooks registry (`KindHooks`, `things.kind-hooks`) and one Make name space. Example on main (p3):
+  `sessions/kind.ts:29-60`; p4: `target-api.md` section 8.
 - **Two kinds in one plugin:** a `<noun>-kind.ts` each, one `server.ts` serving both, one store with a table per kind.
   Example: `prompt/server.ts:22-69`, `prompt/store.ts:56-70`.
 
@@ -321,7 +327,7 @@ in the same file (`notes/notes-view.tsx:133-166`, `notes/notes-view.tsx:169-230`
 export function NotesView(props: ThingViewProps) {
 	const ref = useHold(Notes, { workspace: props.workspace, thing: props.thing });
 	const live = useLive(ref);                                  // the reference while it is live; re-renders on a new grant
-	const writer = withGranted(live, ...NOTES_WRITES);          // undefined without Write: no control is drawn
+	const writer = withTicks(live, "write");                   // undefined without Write: no control is drawn
 	const state = useRefState(ref);
 	const list = useWatch(live?.list);
 	const { t } = useMessages(messages);
@@ -334,7 +340,7 @@ export function NotesView(props: ThingViewProps) {
 | Point | Rule | Example |
 | --- | --- | --- |
 | registries | `Views` (0 to n per kind), `ThingParts` once per kind from its own plugin, `PluginTitles`, and `Translations` (from `/v1`). The three things registries are imported from `../things/contract.web.tsx` by path on main; being changed to `/v1/web` (decision 139) | `notes/web.tsx:14-27`; the entries' types: `things/contract.web.tsx:55-70` (`ViewEntry`, `Views`), `things/contract.web.tsx:105-111` |
-| the view | `function <Thing>View(props: ThingViewProps)` (`{ workspace, thing }`). It holds the thing as the person and narrows by members: `withGranted(live, ...NOTES_WRITES)`, `live?.addItem`. It never asks who the person is (guide 6.4). Controls exist only while their member does, on the same hold | `notes/notes-view.tsx:33-82`; two ticks: `checklist/checklist-view.tsx:35-36` |
+| the view | `function <Thing>View(props: ThingViewProps)` (`{ workspace, thing }`). It holds the thing as the person and narrows by ticks: `withTicks(live, "write")`, `live?.addItem`. It never asks who the person is (guide 6.4). Controls exist only while their member does, on the same hold | `notes/notes-view.tsx:33-82`; two ticks: `checklist/checklist-view.tsx:35-36` |
 | states | denied (`state.cause.kind === "denied"`), unavailable (failed or ended), loading (`live === undefined`), empty: each a message | `notes/notes-view.tsx:42-43` |
 | what it draws | its thing only: no configuration, no list of who may, no navigation (guide 6.5) | notes |
 | components | a part of the view is a function component below the view, in the same file while it is small; a view that grows is split into files, each component given only what it draws and callbacks. A component other plugins place is a `defineComponent` token, never a `Views` entry | `notes/notes-view.tsx:169-230`; split: `canvas/board-view.tsx:125-201` with `canvas/toolbar.tsx:31-79`; tokens: `things/contract.web.tsx:138` |
@@ -442,7 +448,8 @@ issue.
   reload, GC, counted work, messages, the part through `giving`, the view in a browser.
 - [ ] Every file starts with what it is for; every export has a doc comment; nothing is copied from another plugin
   that could be shared (section 2; `chord-practices.md`, "Mistakes we made").
-- [ ] The numbers of `performance.md`, "A kind's numbers", in the issue.
+- [ ] Where the kind could regress performance, its benches for `performance.md`'s "A kind's numbers" ("How to
+  measure"), type-checked, not run; their numbers from the daily run on main go into the issue once it lands.
 
 ## Decided (where the plugins once disagreed)
 

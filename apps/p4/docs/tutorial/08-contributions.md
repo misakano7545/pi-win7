@@ -91,7 +91,7 @@ export const InstructionsKind = defineThing("prompt.instructions", {
     use: { label: messages.message("instructionsTickUse"), for: "agents", gives: ["text", "language"] },    // the prompt section
     edit: { label: messages.message("instructionsTickEdit"), for: "people", gives: ["text", "language", "set"] },
   },
-  defaultGrants: { everyone: ["read"], agents: ["use"] },            // Edit: the maker and the owner only
+  defaultTicks: { everyone: ["read"], agents: ["use"] },            // Edit: the maker and the owner only
   input: obj({ text: opt(InstructionsText), language: opt(Language) }),
 });
 
@@ -108,7 +108,7 @@ export const SkillsKind = defineThing("prompt.skills", {
     use: { label: messages.message("skillsTickUse"), for: "agents", gives: ["skills", "folder", "readSkill"] },
     edit: { label: messages.message("skillsTickEdit"), for: "people", gives: ["skills", "folder", "setFolder"] },
   },
-  defaultGrants: { everyone: ["read"], agents: ["use"] },
+  defaultTicks: { everyone: ["read"], agents: ["use"] },
   input: obj({ folder: opt(str()) }),
 });
 ```
@@ -329,7 +329,7 @@ People change the text through the same reference, with Edit:
 
 ```tsx
 // prompt/instructions-settings.tsx
-import { withGranted } from "@earendil-works/p4/v1";
+import { withTicks } from "@earendil-works/p4/v1";
 import { type ThingViewProps, useAction, useMessages, useWatch } from "@earendil-works/p4/v1/web";
 import { useState } from "react";
 import { InstructionsKind, type Language } from "./contract.ts";
@@ -342,7 +342,7 @@ const LANGUAGES: readonly Language[] = ["en", "de", "fr"];
 export function InstructionsSettings({ ref }: ThingViewProps<typeof InstructionsKind>) {
   const text = useWatch(ref.text);
   const language = useWatch(ref.language);
-  const edit = withGranted(ref, "set");                              // absent without Edit
+  const edit = withTicks(ref, "edit");                               // absent without Edit
   const [draft, setDraft] = useState<{ text?: string; language?: Language }>({});
   const action = useAction();
   const { t } = useMessages(messages);
@@ -407,4 +407,4 @@ description for `release`, and `skills_read({ name: "release" })` reads p3's tex
 | `again(refresh)`, `againWhen(watchables, decides)` | follows live state that isn't a grant; `refresh` calls the part again; `againWhen` builds it |
 | `stacking: "all" \| "nearest"` | every thing of the kind applies, nearest last; or only the nearest, whole, one per workspace |
 
-Next: [9 · Families: This device and an SSH host](09-families-machines.md).
+Next: [9 · Interfaces: This device and an SSH host](09-interfaces-machines.md).

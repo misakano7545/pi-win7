@@ -188,9 +188,10 @@ Every form that gives or withholds ticks stands on the same three layers. Use th
 
 1. **Data and write.** `WhoMay { workspace, thing }` is live, one line per party with its label and cells, filtered by
    the people rules of chapter 6. `Workspace.setTick({ thing, party, tick, value })` writes one local cell (this
-   workspace, party, tick); `value` is `"none" | "given" | "withheld"`. Other sources' rows (the maker's, the kind's
-   defaults) stay. `thing` may be the workspace itself: its own ticks (Make, Link, Hide, ...) are set the same way. A
-   row for a party not shown yet is added by setting a tick for it.
+   workspace, party, tick): its manual row, an act by hand (who clicked isn't stored, and no cleanup takes it back);
+   `value` is `"none" | "given" | "withheld"`. Other sources' rows (the maker's, the kind's defaults) stay, as routes.
+   `thing` may be the workspace itself: its own ticks (Make, Link, Hide, ...) are set the same way. A row for a party
+   not shown yet is added by setting a tick for it.
 2. **Headless.** `useWhoMay(workspace, thing, { ticks?, parties? })` answers `{ kind: "loading" }`,
    `{ kind: "denied" }` or `{ kind: "ready", ticks, lines, set, toggle }`. A line is `{ party, label, cells }`; a cell
    is `{ local, effective, look, next, canTurn: { on, off }, reason? }`:
@@ -322,7 +323,7 @@ import { makeTick } from "@earendil-works/p4/v1";
 import { NotesKind } from "@earendil-works/p4/v1";
 
 // what Anna's four clicks write: Leo may make notebooks, link, hide and rename in Kids' corner
-// (ws: Kids' corner's Workspace, from useWorkspace, narrowed with withGranted(ws, "setTick"): Anna's Manage ticks)
+// (ws: Kids' corner's Workspace, from useWorkspace, narrowed with withTicks(ws, "manageTicks"): Anna's Manage ticks)
 const leo = { kind: "person", person: leoId } as const;
 for (const tick of [makeTick(NotesKind), "link", "hide", "rename"])
   await ws.setTick({ thing: kidsCorner, party: leo, tick, value: "given" }, ctx);
@@ -343,7 +344,7 @@ traced what his page does; [chapter 15](15-under-the-hood.md#admission-and-seals
 offered. It vetoes Write for every agent route in Weekly shop and below. The session's held list publishes Groceries
 with Read only; the notes part of chapter 2 is called again and offers `notes_read` on Groceries but no
 `notes_write`. A script that already holds the old tool list gets a refusal at the call, because `notes_write`
-re-checks the reference (`withGranted` in `execute`).
+re-checks the reference (`withTicks` in `execute`).
 
 **Anna tries to withhold Manage ticks from herself in Family.** The cell shows locked: she is an owner, and an owner's
 Manage ticks can't be withheld. `next` offers nothing, and a hand-made `setTick` is refused.

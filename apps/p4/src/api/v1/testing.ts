@@ -27,7 +27,9 @@ import {
 } from "@earendil-works/chord/plugins";
 import { Server, Session } from "@earendil-works/p4/v1";
 import type { ApplyResult, ServerRuntime, WorkerState } from "@earendil-works/p4/v1/server";
-import { API, KINDS, type P4Principal, SERVER, workerPrincipal } from "../../app.ts";
+import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
+import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
+import { API, callerKey, KINDS, type P4Principal, SERVER, workerPrincipal } from "../../app.ts";
 import { INSTALLED, PLUGINS, WORKER } from "../../install.ts";
 // The processes' own maps: a worker facet gets a worker's modules (never the server's), as in a real worker.
 import {
@@ -83,6 +85,8 @@ export async function testPlugin(
 	const dir = join(own, "data");
 	await mkdir(dir, { mode: 0o700 });
 	let server: Host<P4Principal> | undefined;
+	// A worker's processor, as a real worker has one (nothing of it loads before its first image); a server has none.
+	const worker = facet.kind === "worker" ? { facet, images: await createNodePiImages({ worker: false }) } : undefined;
 	const host =
 		facet.kind === "server"
 			? { principal: SERVER, address: Server(), modules: SERVER_MODULES }
@@ -101,9 +105,10 @@ export async function testPlugin(
 				platform: KINDS[facet.kind].platform,
 				stubs: facet.stubs ?? [],
 				hostStubs: (tested, store) => {
-					if (facet.kind === "server") return serverStubs(tested, store, dir, join(own, "work"), context);
-					if (facet.server !== undefined) server = standInServer(tested, facet.session, facet.server, context);
-					return workerStubs(facet, tested, store, dir);
+					if (worker === undefined) return serverStubs(tested, store, dir, join(own, "work"), context);
+					if (worker.facet.server !== undefined)
+						server = standInServer(tested, worker.facet.session, worker.facet.server, context);
+					return workerStubs(worker.facet, tested, store, dir, worker.images);
 				},
 				...host,
 			},
@@ -136,6 +141,7 @@ function standInServer(
 	const server = createHost<P4Principal>({
 		address: Server(),
 		principal: SERVER,
+		principalKey: callerKey,
 		onError: (error) => console.error("testPlugin: the stand-in server:", error),
 	});
 	const [up, down] = memoryLinkPair();
@@ -172,6 +178,8 @@ function serverStubs(host: Host<P4Principal>, store: ChordStore, dataDir: string
 		listening: () => undefined,
 		apply: () => Promise.reject(new Error("testPlugin: the plugin tier applies nothing")),
 		stop: () => {},
+		// The plugin tier opens no link.
+		closeLinks: () => {},
 	};
 	return [{ name: "p4.server", facet: serverCoreFacet(runtime) }];
 }
@@ -182,6 +190,7 @@ function workerStubs(
 	host: Host<P4Principal>,
 	store: ChordStore,
 	dir: string,
+	images: ImageProcessor,
 ) {
 	const runtime = {
 		session: facet.session,
@@ -189,6 +198,7 @@ function workerStubs(
 		store,
 		dir,
 		idleMs: facet.idleMs ?? IDLE_MS,
+		images,
 		close: facet.close ?? (() => {}),
 	};
 	return [{ name: "p4.worker", facet: workerCoreFacet(runtime) }];

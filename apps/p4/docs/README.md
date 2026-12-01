@@ -33,7 +33,7 @@ needs while building. p3's history (its decisions, slice briefs and older design
 6. `names.md`: one name per thing; use these words in code, contracts and text.
 
 Then the target API: `target-api.md` (what plugins and apps are written against, section by section),
-`things-decisions.md` (the decisions behind it, items 1 to 175, newest last) and `tutorial/` (the target API taught
+`things-decisions.md` (the decisions behind it, items 1 to 186, newest last) and `tutorial/` (the target API taught
 chapter by chapter, one story; `tutorial/README.md`), kept true to the build with `target-api.md`.
 
 For depth, only when a guide sends you there: Chord's design (`packages/chord/docs/design.md`; §3 hosts and links, §6
@@ -42,23 +42,24 @@ surfaces) and its plugin guide (`packages/chord/docs/plugin-authoring.md`).
 
 ## Where each topic is
 
-One place per topic, each with a worked example in the built-in plugin that does it best. The examples are p3's: paths
-in the last column are under `apps/p3/plugins/` until p4's plugins exist.
+One place per topic, each with a worked example in the built-in plugin that does it best. Paths in the last column
+starting `notes/` are p4's notes plugin (`apps/p4/plugins/notes/`); the others are p3's (`apps/p3/plugins/`, its old
+API) until p4 has a plugin that shows them.
 
 | Topic | The place | The example |
 | --- | --- | --- |
 | a plugin's files and their names | `target-api.md` §2; `kind-pattern.md` §1; `names.md`, "Names inside a plugin" | `notes/` |
-| declaring a kind: members, ticks, default grants | `target-api.md` §3, §11; `kind-pattern.md` §3 | `notes/kind.ts:74-102` |
-| serving it: `implement` and the hooks | `target-api.md` §4; `kind-pattern.md` §4 | `notes/server.ts:23-64` |
-| the store, its tables and migrations | `target-api.md` §4, §23; `kind-pattern.md` §5; the rules: `chord-practices.md`, "Data" | `notes/store.ts:95-175`; a migration: `canvas/store.ts:63-81` |
-| lists and reads | `target-api.md` §14; `kind-pattern.md` §6; the rules: `chord-practices.md`, "Lists" | `notes/server.ts:29-49` |
-| the harness part and its tools | `target-api.md` §6; `kind-pattern.md` §8 | `notes/worker.ts:43-47` and the tools below it; a flag kind: `tools/worker.ts:17-25` |
-| the web facet in React: views, components, hooks, `data-*`, phone and desktop | `target-api.md` §5, §18; `kind-pattern.md` §9 | `notes/notes-view.tsx:33-82`; components: `canvas/board-view.tsx` with `canvas/toolbar.tsx` |
-| messages and their test | `kind-pattern.md` §10 | `notes/messages.ts:8-35` |
-| errors and refusals | `kind-pattern.md` §11 | `notes/store.ts:178-180`; `files/places.ts` |
+| declaring a kind: members, ticks, default ticks | `target-api.md` §3, §11; `kind-pattern.md` §3 | `notes/contract.ts:58-92` |
+| serving it: `implement` and the hooks | `target-api.md` §4; `kind-pattern.md` §4 | `notes/server.ts:33-62` |
+| the store, its tables and migrations | `target-api.md` §4, §23; `kind-pattern.md` §5; the rules: `chord-practices.md`, "Data" | `notes/store.ts:56-140`; a migration: `canvas/store.ts:63-81` |
+| lists and reads | `target-api.md` §14; `kind-pattern.md` §6; the rules: `chord-practices.md`, "Lists" | `notes/server.ts:72-143` |
+| the harness part and its tools | `target-api.md` §6; `kind-pattern.md` §8 | `notes/worker.ts:27-40` and the tools below it; a flag kind: `tools/worker.ts:17-25` |
+| the web facet in React: views, components, hooks, `data-*`, phone and desktop | `target-api.md` §5, §18; `kind-pattern.md` §9 | `notes/notes-view.tsx:14-111`; components: `canvas/board-view.tsx` with `canvas/toolbar.tsx` |
+| messages and their test | `kind-pattern.md` §10 | `notes/messages.ts:11-37` |
+| errors and refusals | `kind-pattern.md` §11 | `notes/store.ts:142-145`; `files/places.ts` |
 | HTTP routes | `kind-pattern.md` §12 | `files/transfers.ts:54-67` (`serveTransfers`) |
 | tests, tier by tier | `testing.md`; for a kind: "A kind's tests" | p4's base: `apps/p4/test/`; a kind: `notes/test/`; a view in a browser: `canvas/test/view.test.ts` |
-| budgets and numbers | `performance.md`; for a kind: "A kind's numbers" | p4's base: `apps/p4/bench/skeleton.ts`; a kind: `apps/p3/bench/machine-kinds.ts` |
+| budgets and numbers, A/B compares | `performance.md`; for a kind: "A kind's numbers"; "How to measure" for the result format and `bench:compare` | p4's base: `apps/p4/bench/skeleton.ts`; a kind: `apps/p3/bench/machine-kinds.ts` |
 | the entry points and what they export | `target-api.md` §2; `chord-practices.md`, "The API" | `apps/p4/src/api/v1/`, pinned by `apps/p4/test/entry-points.test.ts` |
 | an apply, a restart, restart needed | `target-api.md` §2; tutorial chapter 15, "Changing code while p4 runs" | `apps/p4/src/base-code.ts`, `apps/p4/test/apply.test.ts` |
 | names | `names.md` | – |
@@ -75,6 +76,13 @@ Radius still titles both with p3, their names from before the move to p4.
   the HTML version of `target-api.md`.
 - [p4 tutorial: building plugins and apps on the target API (v3.5)](https://radius.earendil.com/artifact/01m8hzdr7cesjs1perjwhaeq29),
   the rendered `tutorial/` (diagrams and mocks).
+- [The p4 plugin API](https://radius.earendil.com/artifact/01m8p8pa15f5cb0nc335jb0c0y), a short tutorial for
+  newcomers: notes built host by host (server, page, worker), interfaces, apps; start here, then the full tutorial.
+- [Harness work in p4](https://radius.earendil.com/artifact/01m8q44s9dekvb9htjaqbwwxwe), the companion for harness
+  work: where the harness runs, a kind's part, tools and code mode, environments, models and settings, always-installed
+  extensions, and how to test a part's tools in a real worker.
+- [Moving to p4 by Friday](https://radius.earendil.com/artifact/01m8q486defy8s0fxhzdn1bc6f): what must work for daily
+  use in p4, each with its issue, state, what it waits on and a proposed owner; what can wait; the critical path.
 - [p3: how to work](https://radius.earendil.com/artifact/01m8e87dp4ex0t0pdt3gptzfvh), Mario: the working process as
   a deck (as a video: https://mariozechner.at/uploads/p3-how-to-work.mp4); the text version is `process.md`.
 - [Pi Roam: the product](https://radius.earendil.com/artifact/01m8e6wx16f3b8cw0ye8awwtgz), Max: the problem Pi Roam
@@ -101,11 +109,11 @@ Radius still titles both with p3, their names from before the move to p4.
 | Path | What |
 | --- | --- |
 | `apps/p4/README.md` | the `p4` command, the session workers, plugins and the repository layout |
-| `apps/p4/src/` | the base (a restart changes it): `bin.ts` (the `p4` command), `server.ts`, `worker.ts`, `supervisor.ts`, the Pis and their data directories (`files.ts`), the sockets that are the locks and the command's channel (`local-socket.ts`), what p4 is (`app.ts`: its API, facet kinds, principals), the bases' records (`base-code.ts`), the route's recovery (`route-recovery.ts`, `closing-link.ts`) |
+| `apps/p4/src/` | the base (a restart changes it): `bin.ts` (the `p4` command), `server.ts`, `worker.ts`, `supervisor.ts`, the Pis and their data directories (`files.ts`), the sockets that are the locks and the command's channel (`local-socket.ts`), what p4 is (`app.ts`: its API, facet kinds, principals), the bases' records (`base-code.ts`), the route's recovery (`route-recovery.ts`, `closing-link.ts`), the open links by sign-in (`links.ts`) |
 | `apps/p4/src/api/v1/` | the API plugins import: `@earendil-works/p4/v1`, `/v1/server`, `/v1/worker`, `/v1/web`, and `/v1/testing` for their tests (`testPlugin`, `testServer`, `workerScripts`) |
 | `apps/p4/plugins/` | the built-in plugins: `runner` (one process per session) and `control` (the command's `apply` and its answer) |
 | `apps/p4/test/` | the tests of the base and of the whole, their harness (`topology.ts`, `support.ts`, `until.ts`, `copied.ts`) and the tests' plugins (`test/plugins/probe/`, `test/plugins/bridge/`); a plugin's own tests sit in its `test/` folder |
-| `apps/p4/bench/` | the benchmarks (`skeleton.ts`, `runner.ts`, `apply.ts`), what they measure in common (`measure.ts`) |
+| `apps/p4/bench/` | the benchmarks (`skeleton.ts`, `runner.ts`, `apply.ts`); their result format and readings (`support/`); `npm run bench:compare`, the A/B against a base ref (`compare/`) |
 | `apps/p3/` | p3, frozen except where a Chord change migrates it: its plugins are the reference for a kind's shape (below) |
 | `apps/p2/` | p2 (Pi Mobile), today's app: inspiration for what to build, never a source to copy |
 

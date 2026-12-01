@@ -1,11 +1,11 @@
 // A session worker's bootstrap (the process a runner forks): everything that must exist before plugins can load. It
 // takes the session's lock (Chord's `processLock`, named by the runner) before it opens the session's store, so a
 // previous worker that still closes it (after a server's crash) finishes first, and says `locked`; then it connects its
-// host, serves `WorkerRuntime` and `WorkerBusy`, loads the shipped plugins, says `ready` with what it runs and applies
-// reloads, each answered with what it runs then (`PluginRuntime.runs`). It stops on `WorkerRuntime.close` (saying
-// `closed` first: a clean exit), `shutdown`, a disconnect or a signal: it closes its host, then its store (which
-// settles the queued commits), and exits 0, non-zero when a close failed or did not finish in 3 s. Control messages
-// travel beside the link's frames on the same IPC channel (`api/v1/control.ts`).
+// host, serves `WorkerRuntime` (with the worker's one image processor) and `WorkerBusy`, loads the shipped plugins,
+// says `ready` with what it runs and applies reloads, each answered with what it runs then (`PluginRuntime.runs`). It
+// stops on `WorkerRuntime.close` (saying `closed` first: a clean exit), `shutdown`, a disconnect or a signal: it closes
+// its host, then its store (which settles the queued commits), and exits 0, non-zero when a close failed or did not
+// finish in 3 s. Control messages travel beside the link's frames on the same IPC channel (`api/v1/control.ts`).
 
 import { flushCompileCache } from "node:module";
 import { join } from "node:path";
@@ -17,8 +17,9 @@ import * as v1 from "@earendil-works/p4/v1";
 import { reportError, Session } from "@earendil-works/p4/v1";
 import * as v1worker from "@earendil-works/p4/v1/worker";
 import { WorkerBusy, WorkerRuntime } from "@earendil-works/p4/v1/worker";
+import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import { type FromWorker, type ToWorker, workerControl, workerMessage } from "./api/v1/control.ts";
-import { type P4Principal, SERVER, workerPrincipal } from "./app.ts";
+import { callerKey, type P4Principal, SERVER, workerPrincipal } from "./app.ts";
 import { openPrivateStore, privateDirectory } from "./files.ts";
 
 /** How long a shutdown's closes get before the worker exits anyway. */
@@ -138,11 +139,19 @@ async function open(message: Start, parent: ReturnType<typeof ipcLink>, close: (
 	const host = createHost<P4Principal>({
 		address: Session({ id: message.session }),
 		principal: workerPrincipal(message.session),
+		// Every host keys principals alike (Chord's rule): as the server does.
+		principalKey: callerKey,
 		store,
 		onError: (error) => reportError(`p4 worker ${message.session}`, error, context),
 	});
 	host.connect(parent, { principal: SERVER, trusted: true }, context);
-	return { session: message.session, host, store, dir: message.dir, idleMs: message.idleMs, close };
+	// pi-images on this thread (no image thread to start or keep): nothing of it loads before the first image, then one
+	// library instance per burst of images, dropped a second after the last. It is collected then, not at V8's next
+	// collection: an idle worker may not run one for a long time, and two dropped instances piled up (measured).
+	// Defined: the worker runs with `--expose-gc` (`WORKER_V8_FLAGS`).
+	const gc = globalThis.gc!;
+	const images = await createNodePiImages({ worker: false, onDropped: () => gc() });
+	return { session: message.session, host, store, dir: message.dir, idleMs: message.idleMs, images, close };
 }
 
 /** An error nothing handles: printed (the server's log gets it), and the worker exits 1. */

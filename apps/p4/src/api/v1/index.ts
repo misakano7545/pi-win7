@@ -1,9 +1,12 @@
 // p4's API, version 1, for every host kind (`@earendil-works/p4/v1`): Chord's plugin surface re-exported once (so a
 // plugin that needs one more of Chord's exports never forces an API change), pi-ai's types of providers, `defineFacet`
-// typed with p4's principals, p4's host kinds, and the helpers for plugins: `withGranted` (`granted.ts`), `contribute`,
-// `until` and `reportError`. Plugins import this module, never Chord: their builds leave it out and each process
-// passes its own instance in. Browser-safe: no Node module. The built-in plugins' promised declarations (target-api.md
-// §2) are added here by the items that build those plugins.
+// typed with p4's principals, p4's host kinds, and the helpers for plugins: `withTicks` (`with-ticks.ts`),
+// `contribute`, `until` and `reportError`. Plugins import this module, never Chord: their builds leave it out and each
+// process passes its own instance in. Browser-safe: no Node module. The built-in plugins' promised declarations
+// (target-api.md §2): the things layer's shared names and kinds (`defineThing`, `defineInterface`, `defineWorkspace`,
+// `Workspace`, the shared types) and every built-in kind (`NotesKind`); later items add theirs. Their files are base files.
+// Those files import this module in turn: what they use of it at their top level is Chord's (a re-export, evaluated
+// first), never a name this module defines itself.
 
 import {
 	defineFacet as chordFacet,
@@ -47,8 +50,33 @@ export type {
 	Provider,
 	ProviderAuth,
 } from "@earendil-works/pi-ai";
-export { P4Principal } from "../../app.ts";
-export { type With, withGranted } from "./granted.ts";
+// The harness's shared names: how a conversation is named outside Durable, where one works and which model it runs.
+export {
+	ConversationKey,
+	conversationId,
+	conversationKey,
+	Location,
+	MAIN_CONVERSATION,
+	ModelChoice,
+	ThinkingLevel,
+} from "../../../plugins/harness/contract.ts";
+// The things layer's shared names. Its modules import this one in turn, so this module is the entry: importing
+// one of them (`contract.ts`, `interface.ts`, `messages.ts`) before this module throws a `ReferenceError`; plugins import
+// only this module, the things plugin's tests import it first (testing.md). The built-in kinds come last (below).
+export { Caller, Origin, Party, partyKey, Source, sourceKey } from "../../../plugins/things/contract.ts";
+export { Group } from "../../../plugins/things/group.ts";
+export {
+	defineInterface,
+	evolveInterface,
+	type InterfaceIdentity,
+	type ThingInterface,
+} from "../../../plugins/things/interface.ts";
+export type { InterfaceGranted, InterfaceRef } from "../../../plugins/things/interface-ref.ts";
+export { defineThing, type ThingKind } from "../../../plugins/things/kind.ts";
+export { MAKE_ANY, type Makes, makeTick, mayMake } from "../../../plugins/things/makes.ts";
+export { defineWorkspace, Pi, Plain, Workspace, type WorkspaceKind } from "../../../plugins/things/workspace.ts";
+export { LINK_PROTOCOL, P4Principal, SIGN_IN_STORAGE, TOKEN_PROTOCOL } from "../../app.ts";
+export { type WithTicks, withTicks } from "./with-ticks.ts";
 
 /** Defines a facet of p4: its factories get p4's principals. */
 export function defineFacet(setup: (host: FacetHost<P4Principal>, self: FacetSelf) => void) {
@@ -151,3 +179,7 @@ function causeOf(error: Error): string {
 	if (error.cause === undefined) return "";
 	return ` (cause: ${error.cause instanceof Error ? error.cause.message : described(error.cause)})`;
 }
+
+// The built-in kinds, last: their contracts call `defineThing` as they load, so the things layer's modules (re-exported
+// above) are evaluated first. A module's imports evaluate in the order they are written, wherever they stand.
+export { NotesKind } from "../../../plugins/notes/contract.ts";

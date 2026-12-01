@@ -2,8 +2,11 @@
 // Chord's whole plugin surface, `/v1/server` Chord's HTTP surface and `/v1/web` Chord's React bindings, each beside
 // p4's own names listed here exactly. An item that adds a name to an entry point (the things layer's `defineThing`, a
 // built-in plugin's kind) adds it to this list in the same change, so every promise the API makes is a deliberate one.
-// Types leave no trace at run time. `api.test.ts` pins the module graphs (`/v1` holds no Node module, a worker never
-// reaches `/v1/server`); the bases' file lists (`bases.test.ts`, with the base change detection) pin each base's files.
+// Types leave no trace at run time. The things layer (ERNDL-1244) adds its shared names and kinds, its server objects
+// and helpers, its page hooks and `thingHarness`; ERNDL-1346 its interfaces' (`defineInterface`, `thingInterface`,
+// `thingAs`, the interface-wide parts, headings and views). `api.test.ts` pins the module graphs (`/v1` holds no Node
+// module, a worker never reaches `/v1/server`); the bases' file lists (`bases.test.ts`, with the base change detection)
+// pin each base's files.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -31,17 +34,47 @@ function missing(module: object, surface: object): string[] {
 describe("the entry points", () => {
 	it("`/v1`: Chord's whole plugin surface, and p4's own names", () => {
 		assert.deepEqual(missing(v1, chord), []);
+		// Chord's names target §2 promises by name (re-exported, not p4's own): times in the reader's language.
+		assert.equal(typeof v1.formatTime, "function");
 		assert.deepEqual(own(v1, chord), [
 			"BACKGROUND_CONTEXT",
+			"Caller",
+			"ConversationKey",
+			"Group",
+			"LINK_PROTOCOL",
+			"Location",
+			"MAIN_CONVERSATION",
+			"MAKE_ANY",
+			"ModelChoice",
+			"NotesKind",
+			"Origin",
 			"P4Principal",
+			"Party",
+			"Pi",
+			"Plain",
+			"SIGN_IN_STORAGE",
 			"Server",
 			"Session",
+			"Source",
+			"TOKEN_PROTOCOL",
+			"ThinkingLevel",
+			"Workspace",
 			"contribute",
+			"conversationId",
+			"conversationKey",
+			"defineInterface",
+			"defineThing",
+			"defineWorkspace",
+			"evolveInterface",
+			"makeTick",
+			"mayMake",
+			"partyKey",
 			"reportError",
+			"sourceKey",
 			"until",
 			"withAbortSignal",
 			"withCancel",
-			"withGranted",
+			"withTicks",
 		]);
 	});
 
@@ -50,43 +83,77 @@ describe("the entry points", () => {
 		assert.deepEqual(own(server, http), [
 			"FileSystemSyncRemote",
 			"LinkOpened",
+			"OneThing",
+			"People",
 			"SYNC_PROTOCOL",
 			"ServerCommands",
 			"ServerRuntime",
 			"SessionAgent",
+			"SignInFlow",
+			"SignInProviders",
+			"SignIns",
+			"Things",
 			"WorkerRunnerWraps",
 			"WorkerRunners",
+			"abortWhenLost",
 			"callerKey",
+			"callerOf",
+			"checkValue",
 			"clearStaleLock",
 			"crossed",
 			"crossedReport",
+			"givesTo",
 			"hashToken",
+			"makeThing",
+			"makeWorkspace",
 			"matchesHash",
 			"newToken",
 			"processLock",
 			"runsAll",
 			"sameStart",
 			"startSetOf",
+			"thingAs",
+			"thingInterface",
+			"thingServer",
 			"uncrossed",
 			"uncrossedReport",
 			"workerControl",
 			"workerMessage",
+			"workspaceServer",
 		]);
 	});
 
-	it("`/v1/worker`: the worker's base registries, Durable's and pi-ai's worker surface, Chord's sync uploads", () => {
+	it("`/v1/worker`: the worker's base registries, the harness's, Durable's and pi-ai's worker surface, Chord's sync uploads", () => {
 		assert.deepEqual(own(worker), [
+			"AgentDoc",
 			"AssistantEntry",
+			"CompactionTask",
 			"FileSyncStateStore",
 			"FlushScheduler",
+			"GenerationTask",
+			"Harness",
+			"HarnessPlugins",
+			"HarnessSettings",
+			"HeldThings",
+			"InterfaceHarnessParts",
 			"LiveDoc",
 			"NodeExecutionEnv",
 			"ROOT_CONVERSATION_ID",
+			"SessionHarness",
+			"SessionSettings",
+			"StoreStorage",
+			"ThingHarnessParts",
+			"ToolTask",
 			"WorkerBusy",
 			"WorkerRuntime",
+			"againWhen",
+			"chord",
 			"clampThinkingLevel",
 			"configure",
 			"createCodingTools",
+			"createFitImagesExtension",
+			"createModels",
+			"createRegistry",
 			"defineDoc",
 			"defineExtension",
 			"defineTask",
@@ -97,13 +164,18 @@ describe("the entry points", () => {
 			"fauxToolCall",
 			"hook",
 			"lazyStream",
+			"makeAsAgent",
 			"section",
+			"thingHarness",
 			"uploadSession",
+			"withChordHost",
 		]);
 	});
 
 	it("`/v1/web`: Chord's React bindings, the page's registries and route, the components' tokens, the icons", () => {
 		assert.deepEqual(missing(web, react), []);
+		// Chord's names target §2 promises by name: a reference's events while a component is mounted.
+		assert.equal(typeof web.useEvents, "function");
 		const names = own(web, react);
 		assert.deepEqual(
 			names.filter((name) => !name.endsWith("Icon")),
@@ -113,11 +185,27 @@ describe("the entry points", () => {
 				"PageRoot",
 				"componentOf",
 				"defineComponent",
+				"headingOf",
+				"interfaceHeading",
+				"interfaceViews",
 				"navigate",
+				"pluginTitle",
 				"redirect",
 				"targetPath",
+				"thingPage",
+				"useAction",
+				"useAgentName",
 				"useComponent",
+				"useErrorText",
+				"useGroup",
+				"useMakeIn",
+				"useMe",
+				"useMessageText",
+				"useNames",
 				"useRoute",
+				"useThing",
+				"useWorkspace",
+				"workspacePage",
 			],
 		);
 		// Decision 167's additions among them.

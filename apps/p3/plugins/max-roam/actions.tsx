@@ -1,23 +1,32 @@
-// The composer's actions row, p2 Elanor's (plugins/chat/composer.tsx): the model and thinking pickers and the figures
+// The composer's footer items, after p2 Elanor's (plugins/chat/composer.tsx) and Elanor's composer example: the model
+// and thinking pickers (ghost triggers, each a direct child of `Composer.Footer`) and, at its end, the figures
 // (context, cache hit, cost), wired to p3. The models come from `SessionModels` (per login the session may Use), the
-// choice is the session's (`SessionObject.setModel`, the Manage tick), the figures from the transcript's last
-// assistant usage and the conversation's `pi.usage` ledger.
+// choice is the session's (`SessionObject.setModel`, the Manage tick; a pick shows before the server takes it, see
+// model-choice.ts), the figures from the transcript's last assistant usage and the conversation's `pi.usage` ledger.
 
+import {
+	announce,
+	Composer,
+	type DropdownRootChangeEventReason,
+	Meter,
+	type SearchableDropdownRootChangeEventReason,
+} from "@earendil-works/elanor-react";
 import type { Usage } from "@earendil-works/pi-ai";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import styles from "./chat/chat.module.css";
 import { CacheDetail, ContextDetail, CostDetail, Figure } from "./chat/figures.tsx";
+import { useCoarsePointer } from "./chat/media.ts";
 import { cacheHitRate } from "./model/index.ts";
+import type { Choice } from "./model-choice.ts";
 import type { ModelFacts } from "./model-facts.ts";
-import { groupedModels, providerOrder, recentProviders, searchedModels, usedProvider } from "./model-list.ts";
-import * as Composer from "./ui/composer/index.ts";
+import { groupedModels, isSearch, providerOrder, recentProviders, searchedModels } from "./model-list.ts";
 import { Dropdown, SearchableDropdown, Skeleton } from "./ui/index.ts";
 import { useLoading } from "./ui/skeleton/use-loading.ts";
 
-/** What a pick asks for: a model (its picker value) or a thinking level. */
-export type Choice = { readonly value?: string; readonly thinkingLevel?: string };
-
-/** The model and thinking level, below the composer; only who may Manage the session chooses. */
+/**
+ * The model and thinking level, in the composer's footer; only who may Manage the session chooses. Must sit inside
+ * `Composer.Root`: a pick or a close puts the focus back in its text.
+ */
 export function ModelPickers({
 	facts,
 	disabled,
@@ -29,42 +38,59 @@ export function ModelPickers({
 }) {
 	const { loading, listed, byId } = facts;
 	const arrived = useLoading(loading).arrived ? styles.arrived : undefined;
-	const [picking, setPicking] = useState(false);
 	const [query, setQuery] = useState("");
-	// The list (model-list.ts): grouped by provider before anything is typed, one list by match while searching.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `picking` says when the list opens.
+	// Read from device storage when the list opens, not on every render.
+	const [recent, setRecent] = useState(recentProviders);
+	const current = facts.provider;
 	const order = useMemo(
 		() =>
 			providerOrder(
 				listed.map((each) => each.provider),
-				recentProviders(),
-				facts.value === null ? undefined : byId.get(facts.value)?.providerName,
+				recent,
+				current,
 			),
-		[listed, byId, facts.value, picking],
+		[listed, recent, current],
 	);
 	const groups = useMemo(() => groupedModels(listed, order), [listed, order]);
-	const found = useMemo(() => searchedModels(listed, query, order), [listed, query, order]);
-	const shown = query.trim() ? found : groups.flatMap((group) => group.models);
-	const ids = useMemo(() => shown.map((each) => each.id), [shown]);
+	const all = useMemo(() => groups.flatMap((group) => group.models.map((each) => each.id)), [groups]);
+	const searching = isSearch(query);
+	const found = useMemo(
+		() => (searching ? searchedModels(listed, query, order) : []),
+		[searching, listed, query, order],
+	);
+	const foundIds = useMemo(() => found.map((each) => each.id), [found]);
+	const modelFocus = useBackToText();
+	const thinkingFocus = useBackToText();
 	return (
 		<>
 			<SearchableDropdown.Root
-				items={ids}
-				filter={null}
+				items={all}
+				// Base UI's filter decides only whether an item matches, not the order: the search passes its ranked results.
+				filteredItems={searching ? foundIds : all}
+				// Enter takes the first result while typing, until another is highlighted (spec row).
+				autoHighlight
 				onInputValueChange={setQuery}
 				value={facts.value}
 				disabled={disabled || loading}
-				open={picking}
-				onOpenChange={setPicking}
+				onOpenChange={(open, details) => {
+					if (open) setRecent(recentProviders());
+					else modelFocus.closed(details.reason);
+				}}
 				onValueChange={(next) => {
-					if (typeof next !== "string") return;
+					if (next === null) return;
 					const entry = byId.get(next);
 					if (entry === undefined) return;
-					usedProvider(entry.providerName);
-					onChoose({ value: next });
+					onChoose({ kind: "model", entry });
+					modelFocus.picked(`Model: ${entry.model.name} (${entry.providerName})`);
 				}}
 			>
-				<SearchableDropdown.Trigger variant="ghost" density="compact" aria-label="Model" className={styles.model}>
+				<SearchableDropdown.Trigger
+					variant="ghost"
+					density="compact"
+					aria-label="Model"
+					className={styles.model}
+					ref={modelFocus.trigger}
+				>
 					<span className={styles.modelLabel}>
 						{loading ? (
 							<Skeleton fit="text" loading>
@@ -73,10 +99,8 @@ export function ModelPickers({
 						) : (
 							<>
 								<span className={`${styles.modelName} ${arrived ?? ""}`}>{facts.name ?? "Default model"}</span>
-								{facts.value !== null && (
-									<span className={`${styles.modelProvider} ${arrived ?? ""}`}>
-										({byId.get(facts.value)?.providerName})
-									</span>
+								{facts.provider !== undefined && (
+									<span className={`${styles.modelProvider} ${arrived ?? ""}`}>({facts.provider})</span>
 								)}
 							</>
 						)}
@@ -84,13 +108,17 @@ export function ModelPickers({
 				</SearchableDropdown.Trigger>
 				<SearchableDropdown.Portal>
 					<SearchableDropdown.Positioner>
-						<SearchableDropdown.Popup aria-label="Choose a model">
+						<SearchableDropdown.Popup
+							aria-label="Choose a model"
+							ref={modelFocus.popup}
+							finalFocus={modelFocus.finalFocus}
+						>
 							<SearchableDropdown.InputGroup>
 								<SearchableDropdown.Input aria-label="Search models" placeholder="Search models" />
 							</SearchableDropdown.InputGroup>
 							<SearchableDropdown.Empty>No models found.</SearchableDropdown.Empty>
 							<SearchableDropdown.List>
-								{query.trim()
+								{searching
 									? found.map((each) => (
 											<SearchableDropdown.Item key={each.id} value={each.id}>
 												{each.name}
@@ -118,8 +146,13 @@ export function ModelPickers({
 				<Dropdown.Root
 					value={facts.thinkingLevel ?? null}
 					disabled={disabled || loading || facts.value === null}
+					onOpenChange={(open, details) => {
+						if (!open) thinkingFocus.closed(details.reason);
+					}}
 					onValueChange={(next) => {
-						if (typeof next === "string") onChoose({ thinkingLevel: next });
+						if (next === null) return;
+						onChoose({ kind: "thinking", level: next });
+						thinkingFocus.picked(`Thinking level: ${next}`);
 					}}
 				>
 					<Dropdown.Trigger
@@ -127,6 +160,7 @@ export function ModelPickers({
 						density="compact"
 						aria-label="Thinking level"
 						className={styles.thinking}
+						ref={thinkingFocus.trigger}
 					>
 						{loading ? (
 							<span>
@@ -140,7 +174,7 @@ export function ModelPickers({
 					</Dropdown.Trigger>
 					<Dropdown.Portal>
 						<Dropdown.Positioner>
-							<Dropdown.Popup>
+							<Dropdown.Popup ref={thinkingFocus.popup} finalFocus={thinkingFocus.finalFocus}>
 								<Dropdown.List>
 									{facts.thinkingLevels.map((level) => (
 										<Dropdown.Item key={level} value={level}>
@@ -156,6 +190,45 @@ export function ModelPickers({
 			)}
 		</>
 	);
+}
+
+/**
+ * Sends one picker's focus back on close, picked or not, to the composer's text at its caret (Max's Composer spec,
+ * "Model and thinking level"). On a touch screen Base UI's default (the trigger) stays: focusing the text raises the
+ * keyboard.
+ * `trigger` and `popup` are the refs of its trigger and popup; the Root's `onOpenChange` calls `closed`, its
+ * `onValueChange` calls `picked`.
+ */
+function useBackToText() {
+	const actions = Composer.useActions();
+	const touch = useCoarsePointer();
+	const trigger = useRef<HTMLButtonElement>(null);
+	const popup = useRef<HTMLDivElement>(null);
+	// Moved at once, not in `finalFocus`: that runs only when the popup unmounts after its exit animation, and a key
+	// typed meanwhile lands in the closing search and reopens the picker. A microtask, because Select focuses the
+	// pressed item after `onOpenChange` returns.
+	const closed = (reason: SearchableDropdownRootChangeEventReason | DropdownRootChangeEventReason): void => {
+		if (!touch && (reason === "item-press" || reason === "escape-key" || reason === "trigger-press"))
+			queueMicrotask(() => actions.focus({ at: "caret" }));
+	};
+	// Base UI calls this on unmount, also after Tab or a press on another control moved the focus on: only a focus on
+	// nothing (a press outside, unless it selected text there) or still in the popup goes back. Returns false because
+	// the composer's `focus` moves it and restores the caret. The guard keeps a focus on any other control, the trigger
+	// too, so `closed` handles `trigger-press`.
+	const finalFocus = (): false => {
+		const focused = document.activeElement;
+		const onNothing = (focused === null || focused === document.body) && getSelection()?.isCollapsed !== false;
+		if (onNothing || popup.current?.contains(focused)) actions.focus({ at: "caret" });
+		return false;
+	};
+	// With the focus in the text, a screen reader does not hear the trigger's new value; on touch the focus is back on
+	// the trigger, which reads it.
+	const picked = (text: string): void => {
+		if (!touch && trigger.current !== null) announce(text, trigger.current);
+	};
+	// Touch is told apart by the media query, not by Base UI's `closeType` inside `finalFocus`: given any function, Base
+	// UI skips its check that the focus moved on, so a tap on the text with a picker open would pull the focus back.
+	return { trigger, popup, closed, picked, finalFocus: touch ? undefined : finalFocus };
 }
 
 /** A count in few characters: "850", "8.7K", "128K", "1M", "1.05M". */
@@ -202,6 +275,7 @@ export function ConversationStatus({
 	// What the model saw last: its prompt (fresh and cached) and what it wrote.
 	const used = fresh ? 0 : latest === undefined ? undefined : latest.input + latest.cacheRead + latest.output;
 	const hit = fresh ? null : latest === undefined ? undefined : (cacheHitRate(latest) ?? null);
+	// `pi.usage` is Durable's usage ledger (`UsageState`), as the worker wrote it; absent until the first answer.
 	const ledger = usageDoc as UsageState | undefined;
 	const cost = useMemo(() => {
 		if (fresh) return 0;
@@ -216,14 +290,14 @@ export function ConversationStatus({
 	const hitArrived = useLoading(hit === undefined).arrived ? styles.arrived : undefined;
 	const costArrived = useLoading(cost === undefined).arrived ? styles.arrived : undefined;
 	return (
-		<Composer.Status className={styles.figures}>
+		<span className={styles.figures}>
 			<Figure
 				label={
 					share !== undefined && limit ? `Context: ${share}% of ${limit.toLocaleString()} tokens used` : "Context"
 				}
 				detail={<ContextDetail used={used} limit={limit} stats={undefined} />}
 			>
-				<Composer.StatusMeter
+				<Meter.Root
 					value={Math.min(share ?? 0, 100)}
 					semantic={
 						share !== undefined && share >= 95
@@ -233,23 +307,35 @@ export function ConversationStatus({
 								: "neutral"
 					}
 					aria-hidden="true"
+					className={styles.meter}
+					// The figure is a button, which takes only phrasing content: spans instead of Base UI's divs.
+					render={<span />}
 				>
-					{used !== undefined && limit !== undefined ? (
-						<span className={usedArrived}>{`${compact(used)}/${limit === null ? "–" : compact(limit)}`}</span>
-					) : (
-						<span>
-							<Skeleton fit="text" loading>
-								000K/1M
-							</Skeleton>
-						</span>
-					)}
-				</Composer.StatusMeter>
+					<Meter.Track className={styles.meterTrack} render={<span />}>
+						<Meter.Indicator className={styles.meterIndicator} render={<span />} />
+					</Meter.Track>
+					<Meter.Value className={styles.meterValue}>
+						{() =>
+							used !== undefined && limit !== undefined ? (
+								<span
+									className={usedArrived}
+								>{`${compact(used)}/${limit === null ? "–" : compact(limit)}`}</span>
+							) : (
+								<span>
+									<Skeleton fit="text" loading>
+										000K/1M
+									</Skeleton>
+								</span>
+							)
+						}
+					</Meter.Value>
+				</Meter.Root>
 			</Figure>
 			<Figure
 				label={hit ? `Cache hit: ${Math.round(hit * 100)}%` : "Cache hit"}
 				detail={<CacheDetail latest={latest} usage={undefined} />}
 			>
-				<Composer.StatusItem>
+				<span>
 					{hit === undefined ? (
 						<Skeleton fit="text" loading>
 							CH 00%
@@ -257,22 +343,22 @@ export function ConversationStatus({
 					) : (
 						<span className={hitArrived}>{`CH ${hit === null ? "–" : `${Math.round(hit * 100)}%`}`}</span>
 					)}
-				</Composer.StatusItem>
+				</span>
 			</Figure>
 			<Figure
 				label={cost === undefined ? "Cost" : `Cost: ${dollars(cost)}`}
 				detail={<CostDetail latest={latest} usage={undefined} />}
 			>
 				{cost === undefined ? (
-					<Composer.StatusItem>
+					<span>
 						<Skeleton fit="text" loading>
 							$00
 						</Skeleton>
-					</Composer.StatusItem>
+					</span>
 				) : (
-					<Composer.StatusItem className={costArrived}>{dollars(cost)}</Composer.StatusItem>
+					<span className={costArrived}>{dollars(cost)}</span>
 				)}
 			</Figure>
-		</Composer.Status>
+		</span>
 	);
 }

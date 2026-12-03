@@ -2,10 +2,13 @@
 // what keeps it alive (`WorkerBusy`), both served by the base, and the parts of Durable and pi-ai worker plugins build
 // on (one instance per worker, the versions p4 ships: a plugin inlines neither). The built-in plugins' worker contracts
 // (target-api.md §2): the things layer's (`thingHarness`, `HeldThing`, `HarnessSession`, `HarnessPart`, ...) and the
-// harness's (`HarnessPlugins`, `HarnessSettings`, `againWhen`, `chord`, ...); later items add theirs. Durable's
+// harness's (`HarnessPlugins`, `HarnessSettings`, `againWhen`, `chord`, ...) and the environments plugin's machine
+// kinds' environments (`MachineEnvs`); later items add theirs. Durable's
 // harness, its store storage and registry, pi-ai's `createModels` and the image fitting are here for the harness
 // plugin, which must share the worker's one Durable; its task tokens (`ToolTask`, ...) for an always-installed
-// extension's hooks; its agent document (`AgentDoc`) for reading a conversation's agent in a commit.
+// extension's hooks; its agent document (`AgentDoc`) for reading a conversation's agent in a commit; code mode
+// (Durable's extension and pi-codemode's worker sandbox) for the harness, which installs it (its scripts' threads start
+// from `WorkerRuntime.codemode`). `defineTool` is the things layer's: Durable's, typed with `direct?` and `scope?`.
 
 import { type ChordStore, defineRegistry, type Host } from "@earendil-works/chord";
 import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
@@ -39,6 +42,7 @@ export {
 	type ModelThinkingLevel,
 	type Provider,
 } from "@earendil-works/pi-ai";
+export { CodemodeSandbox, type CodemodeSandboxBase } from "@earendil-works/pi-codemode";
 export {
 	type Agent,
 	type AgentChange,
@@ -55,7 +59,6 @@ export {
 	defineDoc,
 	defineExtension,
 	defineTask,
-	defineTool,
 	type EntryId,
 	type Extension,
 	GenerationTask,
@@ -78,11 +81,13 @@ export {
 	type Tx,
 	type Wake,
 } from "@earendil-works/pi-durable";
+export { CODEMODE_TOOL_NAME, createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 export type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 export { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 export { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
 export { StoreStorage } from "@earendil-works/pi-durable/storage/store";
 export { createCodingTools, type ImageProcessor } from "@earendil-works/pi-durable/tools";
+export { type MachineEnvironment, MachineEnvs } from "../../../plugins/environments/contract.worker.ts";
 export { againWhen } from "../../../plugins/harness/again-when.ts";
 export {
 	type Deadline,
@@ -95,9 +100,12 @@ export {
 	SessionHarness,
 	SessionSettings,
 } from "../../../plugins/harness/contract.worker.ts";
+// The providers plugin's request code by kind: a model provider kind's requests on the worker (target §7, §19).
+export { ModelProviderCode, type ModelProviderRequests } from "../../../plugins/providers/contract.worker.ts";
 export {
 	type AgentMade,
 	type AgentMake,
+	defineTool,
 	type HarnessEffects,
 	type HarnessLocation,
 	type HarnessPart,
@@ -114,6 +122,7 @@ export {
 	thingHarness,
 } from "../../../plugins/things/contract.worker.ts";
 export { chord, withChordHost } from "./chord-scope.ts";
+export { loadProvider } from "./providers.ts";
 
 /** A session worker's process values, for plugins: what only the base has. */
 export type WorkerRuntime = {
@@ -131,6 +140,11 @@ export type WorkerRuntime = {
 	 * one per worker, for `read`, the harness's image fitting and the transcript's attachments.
 	 */
 	readonly images: ImageProcessor;
+	/**
+	 * Where code mode's scripts run: `worker`, the entry each script's worker thread starts from (the release's
+	 * `codemode-worker.js`, bundled beside the worker's own; `undefined` from source: pi-codemode's own worker file).
+	 */
+	readonly codemode: { readonly worker: URL | undefined };
 	/**
 	 * Stops the worker: it tells the server it leaves, closes its host, then its store (which settles the queued
 	 * commits), and exits (a clean exit once both closed).

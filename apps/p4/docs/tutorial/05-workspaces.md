@@ -155,9 +155,9 @@ there is decided by their ticks on that thing (chapter 3). The workspace ticks o
 | Workspace tick | Gives (on `Workspace`) | In the Family tree |
 |---|---|---|
 | **Make** (`@make:<kind>`, ...) | entries in `makes`, and `makeThing` (chapter 4) | Anna makes Wish list in Kids' corner, for Leo |
-| **Link** (`link`) | `linkThing`, `unlinkThing`, `moveThing`, `archiveThing` (chapter 13) | Anna links Wish list into Birthday |
+| **Link** (`link`) | `linkThing`, `unlinkThing`, `moveThing` (things); `removeWorkspace`, `archiveWorkspace` (a workspace right below, chapter 13) | Anna links Wish list into Birthday |
 | **Hide** (`hide`) | `hideThing`, `setShowsThings`; hidden rows in lists | Anna hides Groceries in Kids' corner |
-| **Rename** (`rename`) | `renameThing({ thing, name })`, `setView({ thing, view })` for things here and workspaces right below | Anna renames Kids' corner, on Family |
+| **Rename** (`rename`) | `renameThing({ thing, name })`, `setView({ thing, view })` (things); `renameWorkspace({ workspace, name })`, `setWorkspaceView({ workspace, view })` (a live workspace right below) | Anna renames Kids' corner, on Family |
 | **Manage people** (`managePeople`) | invite, put in, take out, hide people, make groups | chapter 6 |
 | **Manage ticks** (`manageTicks`) | `setTick` on the workspace and every thing here | chapter 7 |
 
@@ -168,7 +168,8 @@ there is decided by their ticks on that thing (chapter 3). The workspace ticks o
   Kids' corner, and nobody else holds a workspace tick in it yet, so for now only she may hide things there; chapter 7
   gives Leo Make, Link and Hide in his own place.
 - **Rename acts on the parent:** Kids' corner is a workspace right below Family, so renaming it is
-  `renameThing({ thing: kidsCorner, name })` on Family's `Workspace`.
+  `renameWorkspace({ workspace: kidsCorner, name })` on Family's `Workspace` (a workspace is no thing: `renameThing`
+  takes things only).
 
 *Who gets what in Kids' corner: presence lets Leo in; his ticks on each thing decide what he may do with it; workspace
 ticks manage the workspace.*
@@ -304,7 +305,9 @@ import { AddThing } from "@earendil-works/p4/v1/web";
 import { NotesKind } from "@earendil-works/p4/v1";            // p4 promises every built-in kind
 
 // Birthday's "Add a notebook" button: make a new one, or link one from elsewhere (Leo's Wish list)
-{adding && <AddThing workspace={birthday} kinds={[NotesKind]} onAdded={() => setAdding(false)} onClose={() => setAdding(false)} />}
+{adding && (
+  <AddThing workspace={birthday} of={NotesKind} onAdded={() => setAdding(false)} onClose={() => setAdding(false)} />
+)}
 ```
 
 What its Link tab does underneath, with the same calls any page may use:
@@ -333,7 +336,7 @@ A header that says where the open workspace sits reads `info.parent`, an `Origin
 ```tsx
 // excerpt: page code
 const held = useWorkspace(workspace);
-const info = useWatch(held.kind === "ready" ? held.ref.info : undefined);   // { name, parent, archived, app, ... }
+const info = useWatch(held.kind === "ready" ? held.ref.info : undefined);   // { name, parent, app, ... }
 <h1>{info?.parent && <FromLabel origin={info.parent} />} › {info?.name}</h1>
 ```
 
@@ -380,12 +383,12 @@ she is let in on there (chapter 6 says which); none of them names Family.
 | API | What it does |
 |---|---|
 | `Workspace`, `things.plain`, `sessions.session` | every workspace's one contract; a workspace kind decides the kind of place ([reference](16-reference.md)) |
-| `useWorkspace(workspace)`, `info` | a workspace's reference as the person (`loading`, `denied` or `ready`); `info` is `{ workspace, name, kind, parent, seeds, archived, app, showsThings, showsPeople }` (`archived`: chapter 13; `app`: chapter 12) |
+| `useWorkspace(workspace)`, `info` | a workspace's reference as the person (`loading`, `denied` or `ready`); `info` is `{ workspace, name, kind, parent, app, view, showsThings, showsPeople }` (`app`: chapter 12; `view`: its Opens with, `null` for none) |
 | `useThings(workspace, { from, of })` | things here and from above that the person is let in on, live and paged |
 | `Workspace.linkThing({ thing, without? })`, `unlinkThing({ thing, expect? })`, `moveThing({ thing, from, without? })` | one thing in several workspaces; the last unlink deletes it, the answer says which; a move in one commit (Link) |
 | `useLinkable(workspace, filter)`, `AddThing` | what the person may link here; the add dialog that makes or links |
 | `Workspace.hideThing({ thing, shown })`, `setShowsThings({ shown })`, `showsThings` | take away what comes from above, one thing or by default (Hide) |
-| `Workspace.renameThing({ thing, name })`, `setView` | rename things here and workspaces right below (Rename) |
+| `Workspace.renameThing({ thing, name })`, `setView`; `renameWorkspace({ workspace, name })`, `setWorkspaceView` | rename things here, and a live workspace right below (Rename) |
 | Make, Link, Hide, Rename, Manage people, Manage ticks | the workspace ticks: they manage a workspace and never come down |
 | `Origin`, `<FromLabel origin />`, `<WhatIsHere workspace />` | where a row comes from, without naming a workspace the reader isn't in |
 

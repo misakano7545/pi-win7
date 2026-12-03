@@ -291,6 +291,7 @@ export type Note = Static<typeof Note>;
 /** A notebook: a list of notes, newest first. Write adds notes. */
 export const NotesKind = defineThing("notes.notes", {
   version: 1,
+  // no view ids here: thingPage's registration is the kind's one list (ERNDL-1404, planned; main still wants `views`)
   state: {
     list: listOf(Note),          // the pages this caller loaded: { rows, moreAfter }, live while watched
   },
@@ -516,8 +517,11 @@ export default defineFacet((_host, self) => {
 });
 ```
 
-- **`views`:** `area: "main"` draws the view beside the navigation (`"page"` would take the whole page). The first
-  view is the default.
+- **`views`:** the kind's views, in order: this registration is its one list of them, and `defineThing` declares no
+  view ids ([ERNDL-1404 p4: kinds declare no view ids; the page's registration is the one
+  list](https://linear.app/earendil/issue/ERNDL-1404), planned; on main the kind still declares `views:
+  ["notes.notes"]` and this list must match it). `area: "main"` draws the view beside the navigation (`"page"` would
+  take the whole page). The first view is the default.
 - **`thingPage` draws loading and denied itself:** the view always gets a held reference, so it never handles "not
   yet" or "not allowed" for the notebook as a whole.
 

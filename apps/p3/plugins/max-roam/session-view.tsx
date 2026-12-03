@@ -1,7 +1,8 @@
 // The "max pi roam experience" rendering of one session: p2 Elanor's conversation UI (plugins/chat/web.tsx
 // `Conversation`, pared to what p3 serves) over p3's transcript object. The transcript and the steps of a run sit in p2
-// Elanor's view grid; the composer is p2 Elanor's dock. The data side is p3's (`Transcript`: Durable's conversation
-// view and older entries, send, stop); everything drawn is p2 Elanor's ported code (./chat, ./ui, ./model).
+// Elanor's view grid; the composer is the transcript plugin's, in p2 Elanor's dock (composer.tsx). The data side is p3's
+// (`Transcript`: Durable's conversation view and older entries, send, stop); everything else drawn is p2 Elanor's
+// ported code (./chat, ./ui, ./model).
 
 import {
 	BACKGROUND_CONTEXT,
@@ -31,7 +32,8 @@ import {
 import type { TranscriptItem } from "@earendil-works/pi-durable";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SessionModels } from "../providers/contract.ts";
-import { type Choice, ConversationStatus, ModelPickers } from "./actions.tsx";
+import type { ComposerProps } from "../transcript/contract.web.tsx";
+import { ConversationStatus, ModelPickers } from "./actions.tsx";
 import styles from "./chat/chat.module.css";
 import { ChatView } from "./chat/chat-view.tsx";
 import { StepsView } from "./chat/steps.tsx";
@@ -51,6 +53,7 @@ import {
 import { RoamComposer } from "./composer.tsx";
 import { type EntriesReader, useEarlier } from "./earlier.ts";
 import { buildTranscript, type ChatItem, chatItems, DEFAULT_DETAIL, type TranscriptData } from "./model/index.ts";
+import { useModelChoice } from "./model-choice.ts";
 import { modelFacts } from "./model-facts.ts";
 import roam from "./roam.module.css";
 import { toolActivities } from "./tools.ts";
@@ -103,15 +106,23 @@ function useSessionViews(session: string): readonly [Views, (change: (views: Vie
 	return [views, change];
 }
 
+/** The first message of a session made on the new-session screen; `requestId` is made once, `sent` set once sent. */
+export type FirstMessage = {
+	readonly text: string;
+	readonly requestId: string;
+	readonly sent?: Promise<unknown> | undefined;
+};
+
 /**
  * Session `session`, drawn as p2 Elanor drew a conversation; `title` is the session thing's name. `firstMessage`: the
- * message a just-made session was started with, sent once its transcript admits sending.
+ * message a just-made session was started with, sent once its transcript admits sending, unless it went already
+ * (`sent`); `onFirstMessageSent` is told of the send.
  */
 export function RoamSessionView(props: {
 	readonly session: string;
 	readonly title?: string | undefined;
-	readonly firstMessage?: string | undefined;
-	readonly onFirstMessageSent?: (() => void) | undefined;
+	readonly firstMessage?: FirstMessage | undefined;
+	readonly onFirstMessageSent?: ((session: string, sent: Promise<unknown>) => void) | undefined;
 }) {
 	const { session } = props;
 	const ref = useHold(Transcript, { session });
@@ -120,26 +131,28 @@ export function RoamSessionView(props: {
 	const sender = withGranted(live, "send");
 	const stopper = withGranted(live, "stop");
 	const state = useRefState(ref);
+	// The worker sends Durable's conversation view unchanged (`null` until it arrives).
 	const view = (useWatch(reader?.view) ?? undefined) as ConversationView | null | undefined;
 	const read = useMemo<EntriesReader | undefined>(
+		// Its items are Durable's entries, as the worker read them.
 		() =>
 			reader === undefined ? undefined : (query, ctx) => reader.entries(query, ctx) as ReturnType<EntriesReader>,
 		[reader],
 	);
 	const earlier = useEarlier(read, view ?? undefined);
 	const me = useWatch(useLive(useHold(Me, {}))?.me);
-	// The first message of a session made from the new-session screen, sent once (the send is idempotent by id).
+	// The first message of a session made on the new-session screen, sent once: a later mount reuses `first.sent`. The
+	// composer shows a refusal (`sending`). The send is kept in state as well as reported: it may settle before
+	// `firstMessage` comes back with it.
 	const first = props.firstMessage;
-	const sentFirst = useRef(false);
+	const [sending, setSending] = useState<ComposerProps["sending"]>();
 	const onFirstMessageSent = props.onFirstMessageSent;
 	useEffect(() => {
-		if (first === undefined || sender === undefined || sentFirst.current) return;
-		sentFirst.current = true;
-		void sender
-			.send({ text: first, requestId: crypto.randomUUID() }, BACKGROUND_CONTEXT)
-			.then(() => onFirstMessageSent?.())
-			.catch(() => {});
-	}, [first, sender, onFirstMessageSent]);
+		if (first === undefined || sender === undefined) return;
+		const sent = first.sent ?? sender.send({ text: first.text, requestId: first.requestId }, BACKGROUND_CONTEXT);
+		setSending({ text: first.text, sent });
+		if (first.sent === undefined) onFirstMessageSent?.(session, sent);
+	}, [first, sender, session, onFirstMessageSent]);
 	// The session's row (its model choice) and the models it may use, for the pickers below the composer.
 	const heldSession = useLive(useHold(SessionObject, { workspace: session, thing: session }));
 	// `row` is state for everyone let in, not a grantable member: it is never in `granted`, so it is read as is.
@@ -160,6 +173,7 @@ export function RoamSessionView(props: {
 		return rows;
 	}, [view, earlier.entries, earlier.more]);
 	const data = useMemo<TranscriptData>(
+		// The view's documents are Durable's built-in ones, as the model reads them.
 		() => ({ items, docs: (view === undefined || view === null ? {} : view.docs) as TranscriptData["docs"] }),
 		[items, view],
 	);
@@ -256,71 +270,63 @@ export function RoamSessionView(props: {
 	const list = useRef<VirtualListHandle | null>(null);
 
 	// The last answer: whose model answers (for the window), and its usage (for the figures).
+	const entries = view === undefined || view === null ? undefined : view.entries;
 	const lastAssistant = useMemo(() => {
-		const entry =
-			view === undefined || view === null ? undefined : view.entries.findLast((e) => e.kind === "pi.assistant");
+		const entry = entries?.findLast((e) => e.kind === "pi.assistant");
 		const message = entry?.model?.[0];
 		return message !== undefined && "role" in message && message.role === "assistant" ? message : undefined;
-	}, [view]);
+	}, [entries]);
+	const { chosen, choose, notice, applied: modelApplied } = useModelChoice(row?.model, modelSetter);
 	const facts = useMemo(
 		() =>
 			modelFacts(
 				models,
-				row === undefined ? undefined : row.model,
+				chosen,
 				lastAssistant === undefined ? undefined : { provider: lastAssistant.provider, model: lastAssistant.model },
 			),
-		[models, row, lastAssistant],
-	);
-	const choose = useCallback(
-		(choice: Choice) => {
-			if (modelSetter === undefined) return;
-			const current = row?.model ?? null;
-			let next = current;
-			if (choice.value !== undefined) {
-				const entry = facts.byId.get(choice.value);
-				if (entry === undefined) return;
-				next = { login: entry.login, model: entry.model.id, thinking: current?.thinking ?? "medium" };
-			} else if (choice.thinkingLevel !== undefined) {
-				if (current === null) return;
-				next = { ...current, thinking: choice.thinkingLevel as typeof current.thinking };
-			}
-			void modelSetter.setModel({ model: next }, BACKGROUND_CONTEXT).catch(() => {});
-		},
-		[modelSetter, row, facts.byId],
+		[models, chosen, lastAssistant],
 	);
 	const detail = shownSteps(views);
 	const loading = view === undefined || view === null;
 	const empty = !loading && shown.length === 0 && queued.length === 0;
-	const readOnly = sender === undefined;
 	const denied = state?.kind === "failed" && state.cause.kind === "denied";
 
-	const dock = (
-		<RoamComposer
-			busy={transcript.busy}
-			readOnly={readOnly}
-			actions={
-				<>
-					<ModelPickers facts={facts} disabled={readOnly || modelSetter === undefined} onChoose={choose} />
-					<ConversationStatus
-						latest={lastAssistant?.usage}
-						usageDoc={view === undefined || view === null ? undefined : view.docs["pi.usage"]}
-						limit={facts.contextWindow}
-						fresh={loading ? false : transcript.items.length === 0}
-					/>
-				</>
-			}
-			onSend={(text) => {
-				void sender?.send({ text, requestId: crypto.randomUUID() }, BACKGROUND_CONTEXT).catch(() => {});
-			}}
-			onStop={
-				stopper === undefined
-					? undefined
-					: () => {
-							void stopper.stop(BACKGROUND_CONTEXT).catch(() => {});
-						}
-			}
-		/>
+	// Memoized: a new footer renders the composer's root again, which must not happen with each piece of a streaming
+	// answer.
+	const usageDoc = view === undefined || view === null ? undefined : view.docs["pi.usage"];
+	const fresh = loading ? false : transcript.items.length === 0;
+	const footer = useMemo(
+		() => (
+			<>
+				<ModelPickers facts={facts} disabled={modelSetter === undefined} onChoose={choose} />
+				<ConversationStatus
+					latest={lastAssistant?.usage}
+					usageDoc={usageDoc}
+					limit={facts.contextWindow}
+					fresh={fresh}
+				/>
+			</>
+		),
+		[facts, modelSetter, choose, lastAssistant, usageDoc, fresh],
 	);
+	// No composer for a reader who may not send (Max's Composer spec): a field that cannot be used is noise.
+	const dock =
+		sender === undefined ? null : (
+			<RoamComposer
+				footer={footer}
+				draft={session}
+				send={async (text, ctx) => {
+					// A pick applies before the next message is sent (Max's Composer spec, "Pick a model / level"). If the pick
+					// is refused, so is the send; the pick's notice says why (the owner's decision).
+					await modelApplied();
+					return sender.send({ text, requestId: crypto.randomUUID() }, ctx);
+				}}
+				sending={sending}
+				notice={notice}
+				stop={stopper === undefined || !transcript.busy ? undefined : (ctx) => stopper.stop(ctx)}
+				workspace={session}
+			/>
+		);
 	const transcriptView = (
 		<ChatView>
 			<ConversationPane

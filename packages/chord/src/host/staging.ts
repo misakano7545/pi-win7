@@ -18,6 +18,7 @@ import { NO_ITEMS } from "../lists.ts";
 import type { Registry, RegistryProvider } from "../registries/index.ts";
 import { checkProvider, type RegistryValueSource } from "../registries/internal.ts";
 import type { DeclaredSpec } from "../store/cache.ts";
+import { CommitFeed } from "../store/cache-commit.ts";
 import { checkExposedOnce } from "../store/column-set.ts";
 import { checkLiveQuery } from "../store/live-query.ts";
 import type { Query } from "../store/query.ts";
@@ -34,6 +35,7 @@ import { followedOver } from "./follow-over.ts";
 import { checkListRule, followedMemberNode, listNode, type ReadNode } from "./member-reads.ts";
 import { grantedImplementation, notOwnOrdered, reexposedOrdered } from "./members.ts";
 import type { ChordObject, LocalContract, RemoteContract, Served, ServedAdmission } from "./object.ts";
+import { notWritable } from "./ordered-source.ts";
 import type { Presence } from "./presence.ts";
 import {
 	firstOf,
@@ -42,6 +44,7 @@ import {
 	namedQueryExpected,
 	oneSource,
 	ownOrderedRefused,
+	pagesOf,
 	tableExpected,
 	undeclaredTable,
 } from "./read-declarations.ts";
@@ -441,16 +444,22 @@ class RecordingSelf {
 		const definition = this.#tableHandles.get(table);
 		if (definition === undefined) throw undeclaredTable(label, "cache");
 		const store = this.#assertPersistable(`cache of "${definition.name}"`);
-		this.#caches ??= new AttemptCaches(store);
+		// Never loaded: its caches adopt no commit, so their commit feed tells nothing.
+		this.#caches ??= new AttemptCaches(store, new CommitFeed());
 		const sqlName = tableSqlName(served.contract.name, definition.name);
 		// Plugin code: the spec is checked as declaration input.
 		return this.#caches.declare(definition, sqlName, spec as DeclaredSpec, label) as never;
 	}
 
+	/** A commit listener: inert, as the staging's caches are (nothing it stages adopts a commit). */
+	subscribeCommit(_listener: unknown): void {
+		this.#assertDeclaring("subscribeCommit");
+	}
+
 	liveQuery(query: unknown, args: unknown, range: unknown): never {
 		this.#assertDeclaring("liveQuery");
 		const { label } = this.#object;
-		firstOf(label, "liveQuery", range);
+		firstOf(label, range);
 		this.#checkNamed(query, "liveQuery");
 		return this.#recorded({ kind: "reads", sources: [args] });
 	}
@@ -461,17 +470,18 @@ class RecordingSelf {
 		return this.#recorded({ kind: "reads", sources: [args] });
 	}
 
-	list(name: unknown, sources: unknown, options: unknown): never {
+	list(name: unknown, sources: unknown, options?: unknown): never {
 		this.#assertDeclaring("list");
 		const { label } = this.#object;
-		firstOf(label, "list", options);
+		const pages = pagesOf(label, options);
 		if (this.#ownOrdered !== undefined && sources === this.#ownOrdered) throw ownOrderedRefused(label);
 		const query = sources === INERT_ORDERED ? undefined : oneSource(label, sources)[0];
 		const listed = listName(label, name, this.#listed);
 		if (query !== undefined) this.#checkNamed(query, `list "${listed}"`);
 		const value = this.#recorded(listNode(listed, NO_ITEMS));
-		// `{ value, more }`: its `value` the recorded list, as are its other properties (nothing reads them).
-		return inert(() => value);
+		// The attempt's handle as it is, a whole list's `{ value }` or a paged one's `{ value, more }`: spread or read,
+		// its `value` stays the recorded list (`more` runs only in a method, never in staging).
+		return (pages.kind === "whole" ? { value } : { value, more: INERT }) as never;
 	}
 
 	/** A fresh inert handle that the list rule knows as `node`. */
@@ -523,8 +533,10 @@ class RecordingSelf {
 		return INERT;
 	}
 
-	ordered(): never {
+	ordered(first?: unknown, second?: unknown): never {
 		this.#assertDeclaring("ordered");
+		// Over an input (an attach after it): a writable, here staging's own; anything else is refused.
+		if (typeof second === "function" && first !== INERT_WRITABLE) throw notWritable(this.#object.label);
 		this.#ownOrdered ??= inert();
 		// Its handle, typed as every recording handle is (`inert`).
 		return this.#ownOrdered as never;

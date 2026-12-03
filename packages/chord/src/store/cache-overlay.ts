@@ -42,7 +42,7 @@ export class Overlay {
 		return this.#entries.get(index)?.get(entry);
 	}
 
-	/** The group's changes to rows, by row key (a view counts its size from them). */
+	/** The group's changes to rows, by row key (a view counts its size and walks its rows from them). */
 	get rows(): ReadonlyMap<RowKey, Pending> {
 		return this.#rows;
 	}
@@ -134,6 +134,26 @@ export class CacheView implements CachedRead<CachedRow, object> {
 		return size;
 	}
 
+	/**
+	 * Every row as the group's steps so far leave it: without an overlay the adopted rows' own iterator; with one, a
+	 * generator over every adopted key and every key the overlay holds (one it deleted too), yielding the adopted rows it
+	 * holds no change of, then its present rows: O(adopted keys + overlay keys), one iterator result for each of those
+	 * keys and each row yielded.
+	 */
+	rows(): IterableIterator<CachedRow> {
+		this.#assertOpen();
+		const overlay = this.#overlay;
+		return overlay === undefined ? this.#cache.adoptedRows() : this.#patched(overlay);
+	}
+
+	/** The adopted rows `overlay` did not change, by key (no entry pair per row), then the present rows it holds. */
+	*#patched(overlay: Overlay): IterableIterator<CachedRow> {
+		const cache = this.#cache;
+		const pending = overlay.rows;
+		for (const key of cache.adoptedKeys()) if (!pending.has(key)) yield cache.adopted(key)!;
+		for (const { row } of pending.values()) if (row !== undefined) yield row;
+	}
+
 	#assertOpen(): void {
 		if (!this.#scope.open)
 			throw invalid("args", `${this.#cache.label}: read through a step check's read after the check`);
@@ -190,7 +210,10 @@ class PatchedRows implements ReadonlyMap<RowKey, CachedRow> {
 		return this.entries();
 	}
 
-	forEach(callback: (row: CachedRow, key: RowKey, map: ReadonlyMap<RowKey, CachedRow>) => void): void {
-		for (const [key, row] of this.entries()) callback(row, key, this);
+	forEach(
+		callback: (row: CachedRow, key: RowKey, map: ReadonlyMap<RowKey, CachedRow>) => void,
+		thisArg?: unknown,
+	): void {
+		for (const [key, row] of this.entries()) callback.call(thisArg, row, key, this);
 	}
 }

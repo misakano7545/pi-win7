@@ -38,7 +38,18 @@ import type { Contribution, Registry, RegistryValue } from "../registries/index.
 import type { RegistryContribution, RegistryWaiter } from "../registries/internal.ts";
 import type { Writable } from "../state/index.ts";
 import { type Dependent, Derive, type DeriveSource, Source, WritableSource } from "../state/internal.ts";
-import type { CachedTableOf, CacheSpec } from "../store/cache.ts";
+import type {
+	CachedTableOf,
+	CacheSpec,
+	DeclaredSpec,
+	ExactlyTheSchema,
+	IndexFormOf,
+	MappedSpec,
+	MappedTableOf,
+	ScalarNames,
+} from "../store/cache.ts";
+import { type CommitChanges, CommitFeed } from "../store/cache-commit.ts";
+import type { OrderedFormOf } from "../store/cache-ordered.ts";
 import { checkExposedOnce } from "../store/column-set.ts";
 import type { Columns, RowOf } from "../store/columns.ts";
 import { checkLiveQuery, LiveQuery } from "../store/live-query.ts";
@@ -47,7 +58,7 @@ import type { LiveTarget } from "../store/shared-read.ts";
 import type { Order } from "../store/sql.ts";
 import { tableSqlName } from "../store/sql.ts";
 import type { ChordStore } from "../store/store.ts";
-import type { TableDefinition } from "../store/table.ts";
+import type { KeyOf, TableDefinition } from "../store/table.ts";
 import { type Table, TableHandle } from "../store/table-handle.ts";
 import { prepareTables } from "../store/table-migration.ts";
 import { capped, MAX_MESSAGE, OpenSpan, spanFailed, untraced } from "../telemetry.ts";
@@ -88,12 +99,18 @@ import {
 import type { ChordObject, Served, ServedAdmission } from "./object.ts";
 import { OPENING } from "./old-work.ts";
 import type { ResolvedOrdered } from "./ordered-member.ts";
-import { OrderedSource } from "./ordered-source.ts";
+import {
+	type OrderedAttaching,
+	type OrderedOverAttach,
+	OrderedSource,
+	type OrderedValueAttach,
+	type OrderedValueOverAttach,
+	orderedOver,
+} from "./ordered-source.ts";
 import { OwnLiveQuery } from "./own-query.ts";
 import { QueryFacade } from "./query-facade.ts";
 import type { Reader } from "./query-reader.ts";
 import {
-	firstOf,
 	listName,
 	listReader,
 	listSource,
@@ -102,6 +119,7 @@ import {
 	openReaders,
 	orderedListReader,
 	orderedSite,
+	pagesOf,
 	type ReaderSite,
 	readerSite,
 	rowsReader,
@@ -225,6 +243,16 @@ export interface Self<P extends Principal = Principal> extends RoutineDeclaratio
 	 */
 	count<T, A>(query: NamedQuery<T, A>, args: A | Watchable<A>): Watchable<number>;
 	/**
+	 * A list read whole (ERNDL-1411): every row of a named query from its first value, with no end, so there is
+	 * no `more` (`moreAfter` stays false); otherwise a list as the paged one below: it backs a followed member, runs
+	 * only while followed, follows each commit by the rows it wrote, and keeps through failures and restarts. The
+	 * whole forms come first: the paged forms stay last, so `Parameters<Self["list"]>` and `ReturnType<Self["list"]>`
+	 * keep reflecting them.
+	 */
+	list<T, A>(name: string, sources: readonly (readonly [NamedQuery<T, A>, A | Watchable<A>])[]): WholeList<T>;
+	/** A list over a reference's ordered member read whole: every row of the member, no end, no `more`. */
+	list<T>(name: string, rows: OrderedRows<T>): WholeList<T>;
+	/**
 	 * A list a screen loads more of (slice 14 §4): the rows of a named query from the start of its order through the
 	 * list's end, `options.first` rows at first and that many more per `more`, all of them once none follows. Loaded
 	 * rows stay live, rows that arrive in front of the end join, and a list that shows everything takes every row that
@@ -249,6 +277,25 @@ export interface Self<P extends Principal = Principal> extends RoutineDeclaratio
 	 */
 	list<T>(name: string, rows: OrderedRows<T>, options: ListOptions): ListHandle<T>;
 	/**
+	 * An ordered member's implementation over a changing input (ERNDL-1399): `attach` runs for the value `over` (a
+	 * writable of this attempt's) holds, as `self.ordered(attach)`'s attach does; each new value (by identity) is
+	 * another input. After each batch that changed `over` (A, B, A in one batch changes nothing) the attachment of the
+	 * input before is let go of (its calls and its late settlement count no more; detached before the next attach
+	 * starts), every list over the member starts its window again as a first page of the new input within the same
+	 * list object (a `more` asked meanwhile is one of its pages, those asked before drop), and the new input attaches
+	 * while a list reads it; each list shows its rows until the new input's first value, then switches in one frame. A
+	 * list's kept end is a position of its input: another input opens a first page. The input is the attempt's: this
+	 * object's restart is another input (its lists open a first page of the writable's initial value). (Listed before
+	 * the forms below, so that a mistake in those is told against theirs.)
+	 */
+	ordered<S, T extends JsonValue>(over: Writable<S>, attach: OrderedOverAttach<S, T>): OrderedRows<T>;
+	/** `self.ordered(over, attach)` over the owner's values (`project`), as `self.ordered(attach, { project })`. */
+	ordered<S, V, T extends JsonValue>(
+		over: Writable<S>,
+		attach: OrderedValueOverAttach<S, V>,
+		options: OrderedSourceOptions<V, T>,
+	): OrderedRows<T>;
+	/**
 	 * The implementation of an ordered member (ERNDL-1317): another runtime's rows in the member's order, attached
 	 * (`attach`, as `self.follow`'s: the whole array as its value, each change a call with the ops on it, top-level
 	 * splices in ascending order the cheap path, `sortedSplices` makes them; a call's `retired` is ignored) only while a
@@ -259,7 +306,26 @@ export interface Self<P extends Principal = Principal> extends RoutineDeclaratio
 	 * final for that attachment: its rows stay while lists read them.
 	 */
 	ordered<T extends JsonValue>(attach: FollowAttach<T[]>): OrderedRows<T>;
+	/**
+	 * An ordered member's implementation over the owner's values (ERNDL-1381): the array holds any values (cached
+	 * records), and `project` makes the member's row of one (its declared schema, order fields and key), called only for
+	 * the values a list's window shows (and to compare one with a window's end: the first past it, a search's probes).
+	 * The array is in the order of its values' current projections: whatever changes a value's projection (a mark, a
+	 * field) is told as a splice in the same batch; Chord never projects again a value it was not told of. Every call
+	 * is applied at once (in the batch running, else in one of its own), never queued: the owner may splice its array
+	 * in place, or hand a new one, at any time; the arrays its ops put in are kept as given.
+	 */
+	ordered<V, T extends JsonValue>(attach: OrderedValueAttach<V>, options: OrderedSourceOptions<V, T>): OrderedRows<T>;
 }
+
+/**
+ * What `self.ordered` takes besides its attachment, over the owner's values: how one becomes the member's row (its
+ * changes told as `OrderedValueOp`s).
+ */
+export type OrderedSourceOptions<V, T extends JsonValue> = {
+	/** The member's row of `value` (pure; its projection may change only as a splice of `value` told says). */
+	readonly project: (value: V) => T;
+};
 
 /** What `self.list` returns: the list's value for a state member, and `more` for a method. */
 export type ListHandle<T> = {
@@ -267,6 +333,12 @@ export type ListHandle<T> = {
 	readonly value: Watchable<{ rows: T[]; moreAfter: boolean }>;
 	/** Loads one more page behind the last one; resolves once its rows are in `value`. */
 	more(context: Context): Promise<null>;
+};
+
+/** What `self.list` returns for a list read whole: its value for a state member; nothing to load, so no `more`. */
+export type WholeList<T> = {
+	/** Every row in order (`moreAfter` is always false). */
+	readonly value: Watchable<{ rows: T[]; moreAfter: boolean }>;
 };
 
 /** What a named query's builder returns: a query of the table (`C`, `K`), joined or not. */
@@ -324,12 +396,31 @@ export interface StoreSelf<P extends Principal = Principal> extends Self<P> {
 	 * current after every adopted commit, filed in the declared indexes (`byEq`, `byPrefix`) and ordered indexes, read
 	 * synchronously. Loaded before the object goes live; every commit's step keeps it current (no one reports what it
 	 * changed). Each index mirrors a table index (refused when none does). Metadata only: no `json(...)` column unless
-	 * listed.
+	 * listed. With `map`, it holds the owner's compact record of each row instead (`MappedSpec`), typed by `map`'s
+	 * result; with `schema` beside it too (to implement a `cached` member), the record holds exactly the schema's fields,
+	 * of its types.
 	 */
 	cache<C extends Columns, K extends readonly string[], const S extends CacheSpec<C>>(
 		table: Table<C, K>,
 		spec: S,
 	): CachedTableOf<C, K, S>;
+	cache<
+		C extends Columns,
+		K extends readonly string[],
+		const N extends keyof C & string = ScalarNames<C> & string,
+		M extends KeyOf<C, K> & ExactlyTheSchema<M, Sc> = never,
+		const I extends { readonly [name: string]: IndexFormOf<C, keyof M & string> } = Record<never, never>,
+		const O extends { readonly [name: string]: OrderedFormOf<C, keyof M & string> } = Record<never, never>,
+		const Sc extends Schema | undefined = undefined,
+	>(table: Table<C, K>, spec: MappedSpec<C, N, M, I, O> & { readonly schema?: Sc }): MappedTableOf<C, K, M, I, O>;
+	/**
+	 * Calls `listener` once per adopted commit that changed any of this object's caches (ERNDL-1389, design §10 "Cached
+	 * tables"), with all of them (`commit.changes(cache)`): after every cache of the commit adopted it and their
+	 * per-table listeners ran, inside the commit's publication, before its transaction resolves; one call per commit of
+	 * a group, in queue order. A listener reads caches; a `self.tx` there rejects `invalid/reentrant`. One that throws
+	 * is removed and reported (`listener_error`), and the commit stands. Ends with the attempt.
+	 */
+	subscribeCommit(listener: (commit: CommitChanges) => void): void;
 	/**
 	 * Contributes `value` to registry `R` from the moment this object is live until it ends, fails or restarts (R21: a
 	 * host-lifetime object): a plain value, or a Chord watchable of one (followed: its change recomposes). At most one
@@ -497,6 +588,8 @@ type AttemptExtras = {
 	current: unknown;
 	/** Its caches (`self.cache`), loaded at activation and ended with it; made by the first. */
 	caches: AttemptCaches | undefined;
+	/** Its caches' commit listeners (`self.subscribeCommit`); made by the first cache or listener, ended with it. */
+	commits: CommitFeed | undefined;
 };
 
 /**
@@ -684,22 +777,29 @@ export class Attempt implements StoreSelf, KeyDeclarer, RegistryWaiter {
 		return live as unknown as Watchable<RowOf<C>[]>;
 	}
 
-	cache<C extends Columns, K extends readonly string[], const S extends CacheSpec<C>>(
-		table: Table<C, K>,
-		spec: S,
-	): CachedTableOf<C, K, S> {
+	cache(table: unknown, spec: object): never {
 		this.#assertDeclaring("cache");
 		const { label } = this.#object;
 		// Plugin code may pass any table: only a handle this attempt declared is taken (its object's own table).
-		const handle: unknown = table;
-		if (!(handle instanceof TableHandle) || this.#extras?.tables?.get(handle.definition.name) !== handle) {
+		if (!(table instanceof TableHandle) || this.#extras?.tables?.get(table.definition.name) !== table) {
 			throw undeclaredTable(label, "cache");
 		}
-		this.#more().caches ??= new AttemptCaches(handle.store);
-		// The spec is checked against the table's columns; its rows and reads are typed by `C`, `K` and `S`.
-		const { definition, sql } = handle;
-		const cache = this.#extras!.caches!.declare(definition, sql.table, spec, label);
-		return cache as unknown as CachedTableOf<C, K, S>;
+		this.#more().caches ??= new AttemptCaches(table.store, this.#commitFeed());
+		// The spec is checked against the table's columns; its rows and reads are typed by `StoreSelf.cache`'s forms.
+		const { definition, sql } = table;
+		return this.#extras!.caches!.declare(definition, sql.table, spec as DeclaredSpec, label) as never;
+	}
+
+	subscribeCommit(listener: (commit: CommitChanges) => void): void {
+		this.#assertDeclaring("subscribeCommit");
+		this.#commitFeed().listen(listener);
+	}
+
+	/** Its caches' commit feed, made by the first `self.cache` or `self.subscribeCommit`. */
+	#commitFeed(): CommitFeed {
+		const more = this.#more();
+		more.commits ??= new CommitFeed();
+		return more.commits;
 	}
 
 	queries<C extends Columns, K extends readonly string[], T, A extends { readonly [query: string]: unknown }>(
@@ -743,14 +843,22 @@ export class Attempt implements StoreSelf, KeyDeclarer, RegistryWaiter {
 		return source as unknown as Watchable<number>;
 	}
 
+	list<T, A>(name: string, sources: readonly (readonly [NamedQuery<T, A>, A | Watchable<A>])[]): WholeList<T>;
+	list<T>(name: string, rows: OrderedRows<T>): WholeList<T>;
+	list<T, A>(
+		name: string,
+		sources: readonly (readonly [NamedQuery<T, A>, A | Watchable<A>])[],
+		options: ListOptions,
+	): ListHandle<T>;
+	list<T>(name: string, rows: OrderedRows<T>, options: ListOptions): ListHandle<T>;
 	list<T, A>(
 		name: string,
 		sources: readonly (readonly [NamedQuery<T, A>, A | Watchable<A>])[] | OrderedRows<T>,
-		options: ListOptions,
-	): ListHandle<T> {
+		options?: ListOptions,
+	): ListHandle<T> | WholeList<T> {
 		this.#assertDeclaring("list");
 		const { host, label } = this.#object;
-		const first = firstOf(label, "list", options);
+		const pages = pagesOf(label, options);
 		const source = listSource(label, sources);
 		// Checked last: a list refused for another reason does not take its name.
 		this.#more().listed ??= new Set();
@@ -763,29 +871,48 @@ export class Attempt implements StoreSelf, KeyDeclarer, RegistryWaiter {
 						orderedSite(host, label, () => this.dependencyMoved()),
 						listed,
 						source.member,
-						first,
+						pages,
 						memory,
 						serving,
 					)
-				: listReader(this.#readerSite(), listed, source.source, first, memory, serving);
+				: listReader(this.#readerSite(), listed, source.source, pages, memory, serving);
 		this.#readers = appended(this.#readers, reader);
 		// Its value is `{ rows, moreAfter }` of the query's items, or of the ordered member's rows.
-		return { value: list as unknown as Watchable<{ rows: T[]; moreAfter: boolean }>, more: (ctx) => list.more(ctx) };
+		const value = list as unknown as Watchable<{ rows: T[]; moreAfter: boolean }>;
+		return pages.kind === "whole" ? { value } : { value, more: (ctx) => list.more(ctx) };
 	}
 
-	ordered<T extends JsonValue>(attach: FollowAttach<T[]>): OrderedRows<T> {
+	ordered<T extends JsonValue>(
+		first: FollowAttach<unknown[]> | OrderedValueAttach<unknown> | Writable<unknown>,
+		second?:
+			| OrderedSourceOptions<unknown, JsonValue>
+			| OrderedOverAttach<unknown, unknown>
+			| OrderedValueOverAttach<unknown, unknown>,
+		third?: OrderedSourceOptions<unknown, JsonValue>,
+	): OrderedRows<T> {
 		this.#assertDeclaring("ordered");
 		const { host, label } = this.#object;
-		const source = new OrderedSource(attach, {
-			label,
-			// Its attachments run as the live object's work: no activation span, no opener mark.
-			context: withAbortSignal(this.#abort.signal, this.#context),
-			metrics: host.metrics,
-			batch: host.batch,
-			report: (error) => host.report({ kind: "follow_failed", object: label, error }),
-		});
+		// The forms differ by their second argument: an attach after the input, else the options. Either observer's calls
+		// are a value and ops on it: the source reads the ops as splices or takes it whole.
+		const over = typeof second === "function";
+		const attaching: OrderedAttaching = over
+			? { kind: "over", over: orderedOver(first, label), attach: second as OrderedOverAttach<unknown, unknown> }
+			: { kind: "fixed", attach: first as FollowAttach<unknown[]> };
+		const options = over ? third : (second as OrderedSourceOptions<unknown, JsonValue> | undefined);
+		const source = new OrderedSource(
+			attaching,
+			{
+				label,
+				// Its attachments run as the live object's work: no activation span, no opener mark.
+				context: withAbortSignal(this.#abort.signal, this.#context),
+				metrics: host.metrics,
+				batch: host.batch,
+				report: (error) => host.report({ kind: "follow_failed", object: label, error }),
+			},
+			options?.project,
+		);
 		this.#more().ordered = appended(this.#extras!.ordered ?? NO_ITEMS, source);
-		// Its rows are the runtime's, `T`.
+		// Its rows are the runtime's or their projections, `T`.
 		return source as unknown as OrderedRows<T>;
 	}
 
@@ -1685,8 +1812,10 @@ export class Attempt implements StoreSelf, KeyDeclarer, RegistryWaiter {
 		// The named queries it offered are offered no more (slice 14 §3.2): their readers' reads leave the store's
 		// index before a successor prepares the tables, and read the successor's queries when it is live.
 		for (const handle of this.#extras?.tables?.values() ?? NO_ITEMS) handle.store.reads.retire(handle);
-		// Its caches are kept current no more, and their reads throw the object's error.
+		// Its caches are kept current no more, and their reads throw the object's error; its commit listeners go, also
+		// when a factory declared some and no cache.
 		this.#extras?.caches?.end(ended);
+		this.#extras?.commits?.end();
 		for (const follow of this.#follows) follow.detach();
 		for (const source of this.#extras?.sources ?? NO_ITEMS) source.detach();
 		for (const source of this.#extras?.ordered ?? NO_ITEMS) source.detach();
@@ -2339,6 +2468,7 @@ export class Attempt implements StoreSelf, KeyDeclarer, RegistryWaiter {
 			ordered: undefined,
 			current: undefined,
 			caches: undefined,
+			commits: undefined,
 		};
 		return this.#extras;
 	}

@@ -27,7 +27,9 @@ Where it stands, measured on p3's old base (slayer, Node 26.11.1, the release, U
 
 The margin is about 7 MiB. **A package that adds to the worker says so in its plan, and the memory test's rows of the
 daily run show what it added once it lands.** Known
-costs to plan for: code mode inline adds about 10 MiB after its first script and peaks near the budget; an SSH
+costs to plan for: code mode adds about 9 MiB once its first script ran (the QuickJS wasm compiled, kept for the next),
+9 to 21 MiB settled after more scripts (unexplained, more than this margin), and a worker thread per script while the
+script runs or waits (below, "Code mode"); an SSH
 environment adds under 1 MiB in the worker plus 1.6 MiB for its `ssh` process; a provider's first request loads its
 SDK and Node's HTTP client.
 
@@ -37,6 +39,38 @@ the provider SDKs are bundled and load per provider on first use; the worker's V
 `--gc-memory-reducer-start-delay-ms=8000`, `--managed-zone-memory`, `--expose-gc`); the compile cache flushed after a
 worker starts; images prepared on the worker's own thread with pi-images, whose instance is dropped a second after a
 burst of images and collected then (`gc()`), not at V8's next collection.
+
+## Code mode
+
+Code mode runs each script in a worker thread of its own, with its QuickJS VM (target §6), held while the script runs
+or waits on a gated call (nothing parks: earendil-works/pi#12026). The 55 MiB budget is for settled memory, which code
+mode keeps: `bench/codemode.ts`'s settled rows carry it, the rows while scripts run or wait are figures. Measured once
+on slayer (the release, Node 26.11.1, 10 workers, settled USS, median and range, 2026-12-02, commit 507998148,
+`heavy.sh bench`, peak load 12.8):
+
+| State | MiB |
+| --- | --- |
+| idle, code mode installed and unused | 20.0 (19.9 to 21.9) |
+| after 1 script (the wasm compiled and kept) | 29.4 (28.9 to 30.4) |
+| after 10 scripts | 40.9 (40.4 to 41.4) |
+| after 50 scripts | 32.4 (31.1 to 37.5) |
+| after 100 scripts | 37.0 (32.7 to 37.7) |
+| one script computing | 41.2 (40.6 to 41.9) |
+| three computing at once | 58.8 (58.2 to 59.6) |
+| one waiting on a parked call | 43.0 (42.0 to 45.0) |
+| three waiting | 55.4 (54.7 to 57.1) |
+| peak while they computed or waited | 59.5 (58.8 to 61.1) |
+| after they ended | 39.0 (38.3 to 51.7) |
+
+- **Per script:** about 9 MiB for each further script computing, about 6 for each further one waiting; three at once
+  pass 55 MiB while they run or wait, one does not.
+- **After many scripts:** settled, a worker that ran scripts reads 29 to 41 MiB against 20 idle (39.0 after the
+  computing and waiting ones, up to 51.7): 9 to 21 MiB more, moving by 4 to 11 MiB between 10, 50 and 100 scripts with
+  no trend. Seen, not explained (ended threads' memory, the compiled module, glibc's arenas?); within the budget, but
+  more than its stated margin of about 7 MiB.
+- **No stall:** another conversation of the session answered in 3.6 ms while three scripts computed, 4.5 ms with none.
+- **Times:** a script, send to settled, 84 ms (the first, compiling the wasm, 207 ms); a script with 10 or 100
+  journaled calls replays to its next live call in 38 or 45 ms after a reopen.
 
 ## Other numbers
 
@@ -104,24 +138,24 @@ the harness, the coding tools and a subagent tool: never compare the two.
   nobody applies on pays nothing; the records live until the server restarts (nothing reloads a base in place) and keep
   nothing per apply: the soak's heap grows by about 1 MiB over the first 600 applies, as V8 compiles and keeps the code
   the applies run (bytecode never flushed there), then stays flat (0.06 KiB per apply from 800 to 1,000).
-- **p3's server holds every pi-ai provider** (measured on p3; the providers plugin's `builtinProviders`, to offer every
-  sign-in). p4's `/v1/server` does not import them: [ERNDL-1260 p4: providers reimplemented (the login family,
-  SessionModels, the model picker)](https://linear.app/earendil/issue/ERNDL-1260) decides how p4 offers the choices,
-  with this measurement as its starting point.
-  - **Measured at the push of the login kind** (`c417ecec7` against `17580b384`, releases, `bench/skeleton.ts
-    --release`, slayer, Node 26.11.1, 2026-11-26, alternating runs, a busy machine): the settled server went from 72.5
-    to 78.1 MiB USS (medians of 3 and 4 runs), and an idle worker from 18.4 to 18.8 MiB (nothing of a provider loads
-    before a login's first request). The launch showed no change beyond the noise.
-  - **The first figures** (66 MiB without the plugin, 84 and 86 MiB in two runs with it) were measured on an older
-    base.
-  - **Where the cost sits:** p3's `/v1/server` itself imports pi-ai's `providers/all` (`export { builtinProviders }`).
-    So the base server bundle holds every provider whether the providers plugin is installed or not: removing
-    `plugins/providers` from a release install left the server at 80.8 and 87.3 MiB.
-  - **The improvement p4 starts from** (its `/v1/server` already holds no provider): offer the choices from a list of
-    names, and load a provider only when a person signs in to it or a login of it authorizes.
-- **Many workers at once** (p3; p4's sessions item brings the waker): the waker starts the worker of every `working`
-  session together after a restart, and nothing caps live workers. On Android that meets the 32-child-process limit
-  unless it is lifted (`testing.md`, Android).
+- **The server holds only the providers in use** ([ERNDL-1260 p4: providers reimplemented (the login family,
+  SessionModels, the model picker)](https://linear.app/earendil/issue/ERNDL-1260)). p3's `/v1/server` re-exported
+  pi-ai's `providers/all` (`builtinProviders`) and its providers plugin made every provider at load, so its base server
+  bundle held all of them whether the plugin was installed or not (measured on p3 at the push of its login kind,
+  `c417ecec7` against `17580b384`, releases, `bench/skeleton.ts --release`, 2026-11-26: the settled server from 72.5 to
+  78.1 MiB USS; without the plugin still 80.8 and 87.3 MiB, the base bundle holding them). p4 declares the built-in
+  kinds and lists their sign-in methods from a constant list (`plugins/providers/kinds.ts`: ids, names and method
+  labels, pinned to pi-ai by a test), and loads a provider at its first use (a sign-in, a request's auth, an account's
+  models) through `loadProvider` (`/v1/server`, as a worker loads one), once per load of the plugin. Measured when it
+  was built (this checkout's source, three launches each, the settled server after a full collection, slayer, Node
+  26.11.1, 2026-12-02, through `heavy.sh test`, so a figure): 75.5, 76.1 and 75.6 MiB USS with every provider loaded at
+  the facet's start, 71.2, 73.6 and 71.0 MiB with none; V8's heap 40.5 to 40.6 MiB against 37.7 to 38.3.
+  `bench/providers.ts` records a worker's heap with one provider's request code against all of them, and what the
+  model lists cost per session.
+- **Many workers at once** (p3; p4's sessions item brings the start pass): the start pass starts the worker of every
+  working or sleeping session after a restart, a sleeping session keeps its worker up until its sleep is due, and
+  nothing caps live workers. On Android that meets the 32-child-process limit unless it is lifted (`testing.md`,
+  Android).
 - **Telemetry:** a healthy turn should store no spans; at most 1 KB of metrics per process per 10 s; the store
   bounded by size (slice 28's targets, `apps/p3/docs/slices/28-telemetry.md`).
 - **The access index (p3's things plugin, measured on p3; p4's things layer measures its own):** its first question
@@ -240,7 +274,8 @@ the harness, the coding tools and a subagent tool: never compare the two.
   rebuilt once), the other member's 100 never are; without the cache their admissions each build a new decision, which
   Chord reads as equal (one comparison each, no rebuild), where the cache handed back the same object. About 36 µs per
   holder on a rare event (a member's plugin uninstalled); no hand-made cache for it.
-- **The workspace family on p4** (dated: replaced by workspace kinds in ERNDL-1346)
+- **The workspace family on p4** (dated: replaced by workspace kinds in ERNDL-1346; its archiving is the earlier mark,
+  replaced by the archive below)
   (ERNDL-1246: makes, the make's two jobs, moving, archiving, `info.app`; the same bench
   in the result format, its p4 side on the item's head, one `heavy.sh bench` run, peak load 3.9, medians of 20 runs, n
   as printed): a new session (a test member with `agent: true` whose `made` makes one thing at S2) reaches its commit in
@@ -255,9 +290,39 @@ the harness, the coding tools and a subagent tool: never compare the two.
   14.6 ms, a removal's first commit 0.90 ms, a source's cleanup 1.75 ms; a family member uninstalled with 100 holders of
   its thing 10.0 ms to its last holder (8.06 in T1's polish run above: the index now also builds the make catalog again
   and asks the views where it differs).
+- **The archive** (`bench/archive.ts`, ERNDL-1379; one `heavy.sh bench` run on e2a339b1d, peak load 8.0): the largest
+  project of the proof, 10,188 sessions, each made by a person (put in, the maker's ticks), its agent put in and a board
+  linked: 10,193 lines, 10,189 things and links, 20,380 member rows, 132,457 tick rows (about 183,000 rows). Archiving
+  or restoring it (medians of 10): 3,324 ms to the write's answer (2,924 to 3,472; 3,449 on b5f4a6331), of which the
+  World's part of the commit is 7.92 ms; a session's report queued behind it waits as long (3,325 ms): the store's queue
+  is held for the one commit. The commit's time is SQLite's and the cache step's per row: the tick rows' update (each
+  moves in two indexes holding `archivedAt`) and their read-back are most of it. Accepted as it is (archiving a whole
+  project this large is rare); bringing it down is ERNDL-1407 (after ERNDL-1403 and ERNDL-1406, which change the paged
+  reads it makes). The archived fold of the project with every session archived (10,188 archived children), as a member
+  present there: its opening (to its first page) 94.9 ms (75.9 on b5f4a6331), a session archived until the open fold
+  shows it 78.9 ms (each a read of the three statements and the judging), and the heap the open fold holds 1.5 MiB after
+  full collections (about 150 bytes per archived child: its row in the fold's source; nothing while closed).
+- **The machines** (`bench/environments.ts`, ERNDL-1261): in a team where the person gets answers for 200 things beside
+  4 machines, `Machines { workspace }`'s first value, the Agents' Work withheld on a machine until an open picker shows
+  it (the picker is one derive over the World's answers: no query runs, counted), the heap one open picker holds (per
+  picker, 100 open), and the machine part's `env` per call on a worker beside a direct `new NodeExecutionEnv`. Targets:
+  a tick change in well under a millisecond; an open picker under 2 KiB beyond Chord's own; `env` within a microsecond
+  of the direct call. No numbers yet: the daily run on main records them.
+- **The address** (`bench/route.ts`, ERNDL-1254): a navigation as the page makes it, the address parsed into a route
+  and its target's address formatted back, over target §21's table of addresses, in navigations per second and heap
+  bytes allocated per navigation; `--app p3` runs p3's own `routeOf` and `targetPath` (copied into
+  `bench/support/route-p3-side.ts`, as p3 keeps `routeOf` to its module) under the same names. The budget: no slower than
+  p3 (`bench:compare -- --against p3 route`). No numbers yet: the daily run on main records them.
+- **The page's fonts:** the UI's Inter (`/fonts/inter/`, every subset by `unicode-range`, cached a day) adds about
+  50.7 KB to a first page load in a latin script: 2.4 KB of stylesheet and the 48.3 KB latin file; the other subsets
+  load only when the page's text needs them (85 KB for latin-ext, 10-26 KB each for Cyrillic, Greek, Vietnamese).
 - **Bytes on the wire:** none measured per action yet. A UI package sets a budget for its common actions (opening a
   session, switching conversations, a streamed answer) and measures it with `chord.link.bytes`. The page bundle starts
   at about 140 KB gzipped for Chord's web client alone.
+- **The page's base bundle** (`src/web/page.tsx` built as the server builds it, `buildBase` of
+  `@earendil-works/chord/surfaces`, its script gzipped with Node's zlib; ERNDL-1391): 504,638 B gzipped (1,593,812 raw)
+  before the page shared React DOM, Marked and the Base UI parts, 521,367 B (1,648,547 raw) after: +16.7 KB, Marked
+  and the accordion (Elanor uses the other parts already). A page-wide addition measures against this.
 
 ## A kind's numbers
 
@@ -465,7 +530,7 @@ heavy.sh bench -- timeout 7200 npm run bench:compare -- --against p3 runner appl
   to Mario first.
 - Two plugins inlining the same library load it twice per process: share it through a contract or a registry.
 - Open natives (sandboxes, connections) on first use and reuse one per worker; a process or thread per task is
-  expensive.
+  expensive (code mode's thread per script is decided, as p2's: its cost under "Traps").
 - Hot values (streaming text, progress) never go into a table a list reads.
 - No new dependency, flag or process without its expected cost stated in the plan; the daily run's rows show it once
   it lands, and a regression gets a fix item.
@@ -476,7 +541,7 @@ heavy.sh bench -- timeout 7200 npm run bench:compare -- --against p3 runner appl
 | Trap | Cost | Fix |
 | --- | --- | --- |
 | recording every telemetry span (p2) | 1 GB and a third of a core in 15 h on the phone | keep failed or slow traces only |
-| a worker thread per code-mode script (p2) | 10 to 28 MiB per worker | QuickJS inline, opened on first use |
+| a worker thread per code-mode script (p2; p4 decided the same) | about 9 MiB per script computing, 6 per script waiting on a parked call, held while it runs or waits ("Code mode" above) | decided: the budget is for settled memory; parking or an admission cap would bound scripts at once (not built) |
 | several SSH connections opened one after another (p2) | about 2 s on the phone | one connection per worker, reused |
 | the worker sharing a bundle chunk with the server | 5 MiB per worker | a bundle per process |
 | SDKs loaded from `node_modules` instead of bundled | 4 to 5 MiB per worker | bundled, per provider |
@@ -486,4 +551,4 @@ heavy.sh bench -- timeout 7200 npm run bench:compare -- --against p3 runner appl
 | a build credited to the wrong phase (the worker plugins' build is in whichever of the first worker and the first apply comes first) | an 8 ms "no-change apply" that was the build; a first worker that built nothing | time the phases in the order a Pi meets them, the first of each apart, and count the builds when unsure |
 | an ordered `inArray`, a count behind a hot column, one index for two lists | every row read, every page sorted | see `chord-practices.md`, Rules |
 | measuring heap with the in-memory telemetry recorder | it keeps every span and measurement by design, so retained heap grows with every operation: a false leak ([ERNDL-1289 Each re-admission of a hold retains ~3.7 KiB per holder (leak on regrant and rename)](https://linear.app/earendil/issue/ERNDL-1289)) | settled heap only with no-op telemetry, and `--no-flush-bytecode` when reading small per-holder growth |
-| every pi-ai provider loaded in a worker (`builtinProviders`, its generated catalog 7.4 MiB of it) | 12 to 14 MiB per worker, against 1.6 to 2 MiB for one provider (slayer, Node 26, pi-ai's dist, settled USS, 2026-11-26) | a worker loads only the providers of its logins, on the first request (p3's `loadProvider` of its `/v1/worker`; p4's providers item brings its own); their models come from the login's `catalog` |
+| every pi-ai provider loaded in a worker or the server (`builtinProviders`, its generated catalog 7.4 MiB of it) | 12 to 14 MiB per worker, against 1.6 to 2 MiB for one provider (slayer, Node 26, pi-ai's dist, settled USS, 2026-11-26) | a process loads only the providers of its model providers, at their first use (`loadProvider`, `/v1/worker` and `/v1/server`); a worker holds only the models in use, each fetched as its definition (`SessionModels.definition`) |

@@ -2,7 +2,7 @@
 // (its own `self.cache` handles, one per name of the facts, each with the rows the facts declare), and a holder's read
 // handle. The read handle holds no cache: a read resolves through the reference's binding to the caches of the
 // instance its object serves now, so the owner's restart moves every reader to its successor's caches. It is read only
-// through a step check's `read` (and the queries served from memory): anywhere else it has nothing to read.
+// through a step check's `read`: anywhere else it has nothing to read.
 
 import type { FactData, MembersData } from "../contracts/internal.ts";
 import { snapshotSchema } from "../contracts/internal.ts";
@@ -26,9 +26,9 @@ export type OwnCaches = { owns(value: unknown): value is TableCache };
 
 /**
  * Checks the `cached` members of an implementation (declaration policy): each an object with exactly its facts' names,
- * each name this attempt's own cache (`own`) with the facts' row schema and key, and every index and ordered index the
- * facts declare, by name, of an equal form (it may have more of its own); a reference's read handle re-exposed is
- * refused, as anything else. Errors name the member and the cache.
+ * each name this attempt's own cache (`own`) with the facts' row schema, key and `where`, and every index and ordered
+ * index the facts declare, by name, of an equal form (it may have more of its own); a reference's read handle
+ * re-exposed is refused, as anything else. Errors name the member and the cache.
  */
 export function checkCached(
 	cached: MembersData["cached"],
@@ -62,9 +62,13 @@ export function checkCached(
 	return checked;
 }
 
-/** Checks `cache` against the facts' declaration of it: its rows, its key and every declared form, by name. */
+/** Checks `cache` against the facts' declaration of it: its rows, key and `where`, and every declared form, by name. */
 function checkFact(cache: TableCache, fact: FactData, what: string): void {
-	const rows = snapshotSchema(cache.rowSchema(), what).normal;
+	const schema = cache.rowSchema();
+	if (schema === undefined) {
+		throw new Error(`${what}: the cache maps its rows to records without a schema: give its map a schema`);
+	}
+	const rows = snapshotSchema(schema, what).normal;
 	if (!sameJson(rows, fact.row.normal)) {
 		throw new Error(
 			`${what}: the cache's rows are ${JSON.stringify(rows)}, the facts declare ${JSON.stringify(fact.row.normal)}`,
@@ -72,6 +76,11 @@ function checkFact(cache: TableCache, fact: FactData, what: string): void {
 	}
 	if (cache.key.length !== fact.key.length || cache.key.some((column, at) => column !== fact.key[at])) {
 		throw new Error(`${what}: the cache's key is ${cache.key.join(", ")}, the facts declare ${fact.key.join(", ")}`);
+	}
+	// Readers learn which rows the cache holds from the facts: its `where` is the facts', exactly.
+	if (!sameJson(cache.forms.where, fact.where)) {
+		const [held, declared] = [JSON.stringify(cache.forms.where), JSON.stringify(fact.where)];
+		throw new Error(`${what}: the cache holds the rows where ${held}, the facts declare ${declared}`);
 	}
 	for (const [kind, declared, owned] of [
 		["index", fact.indexes, cache.forms.indexes],

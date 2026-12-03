@@ -2,8 +2,7 @@
 // rasterization scale, the caption bar in physical pixels or none in full screen) come the page's safe areas
 // (SafeAreas.cs), and from those and the page's controls the window's caption in physical pixels (CaptionRegions.cs).
 // Each is made again only when what it is made from changed, and given on only when it came out different: a resize
-// that changes nothing (Windows reports one for every move of a maximized window's frame, say) costs one comparison
-// (Astra, review round 1).
+// that changes nothing (Windows reports one for every move of a maximized window's frame, say) costs one comparison.
 //
 // Lengths: the page's CSS pixels are DIPs divided by the text scale (Settings, Accessibility, Text size: WebView2 in
 // WinUI zooms the page by it, measured), and Windows takes the caption in physical pixels, CSS pixels times the
@@ -32,7 +31,7 @@ public sealed class TitlebarLayout(Action<SafeAreas> areasChanged, Action<Physic
 	public SafeAreas? Areas { get; private set; }
 
 	/// <summary>The caption given last.</summary>
-	public PhysicalRect[] Caption { get; private set; } = [];
+	PhysicalRect[] caption = [];
 
 	/// <summary>Takes what the window measured: the safe areas and the caption again, if it changed.</summary>
 	public void Measure(WindowMeasure next)
@@ -74,8 +73,8 @@ public sealed class TitlebarLayout(Action<SafeAreas> areasChanged, Action<Physic
 	{
 		if (Areas is null) return;
 		var rects = CaptionRegions.Physical(CaptionRegions.Of(Areas.TitlebarArea, controls), pixels);
-		if (rects.SequenceEqual(Caption)) return;
-		Caption = rects;
+		if (rects.SequenceEqual(caption)) return;
+		caption = rects;
 		captionChanged(rects);
 	}
 }

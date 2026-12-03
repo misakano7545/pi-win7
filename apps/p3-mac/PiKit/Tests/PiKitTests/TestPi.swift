@@ -5,9 +5,11 @@
 // script says `ready` at once and to each `show`; `/cut`: the start of one, then the connection reset; `/stall`: the
 // start of one, never the rest; `/garbled`: the start of one, then what is no HTTP; `/redirect-loop`: a redirect to
 // itself), recording the sign-in cookies it came with, its own and any other Pi's. Its answers can be held back
-// (`hold`) to keep a navigation provisional.
+// (`hold`) to keep a navigation provisional, and its pages made unreachable (`resetPages`).
 import Darwin
+import AppKit
 import Foundation
+import WebKit
 @testable import PiKit
 
 final class TestPi: @unchecked Sendable {
@@ -17,6 +19,7 @@ final class TestPi: @unchecked Sendable {
 	private let lock = NSLock()
 	private var serving = true
 	private var holding = false
+	private var resetting = false
 	private let links: Links
 	private let silent = Countdown()
 	private var pageRequests: [(path: String, cookies: [String: String])] = []
@@ -96,6 +99,10 @@ final class TestPi: @unchecked Sendable {
 				}
 			}
 			lock.withLock { pageRequests.append((path, cookies)) }
+			if lock.withLock({ resetting }) {
+				resetConnection(client)
+				return
+			}
 			while lock.withLock({ holding && serving }) { usleep(10_000) }
 			if path == "/cut" || path == "/stall" {
 				start(client, reset: path == "/cut")
@@ -137,6 +144,11 @@ final class TestPi: @unchecked Sendable {
 			return
 		}
 		usleep(500_000)
+		resetConnection(client)
+	}
+
+	/// Resets `client`'s connection as it is closed.
+	private func resetConnection(_ client: Int32) {
 		var linger = linger(l_onoff: 1, l_linger: 0)
 		setsockopt(client, SOL_SOCKET, SO_LINGER, &linger, socklen_t(MemoryLayout<linger>.size))
 	}
@@ -205,6 +217,12 @@ final class TestPi: @unchecked Sendable {
 		lock.withLock { holding = held }
 	}
 
+	/// Resets the connection of every page request from now on, with no answer (`true`): its page cannot be reached,
+	/// though its channel answers and it takes its owner links.
+	func resetPages(_ reset: Bool) {
+		lock.withLock { resetting = reset }
+	}
+
 	/// Stops the page server and the channel: the Pi went away.
 	func stop() {
 		guard lock.withLock({ () -> Bool in defer { serving = false }; return serving }) else { return }
@@ -216,6 +234,22 @@ final class TestPi: @unchecked Sendable {
 	func close() {
 		stop()
 		channel.close()
+	}
+
+	/// Removes the app's persistent data store for this Pi, waiting while WebKit still holds it ("in use", also "by
+	/// network process": it releases a page's store asynchronously), up to 10 s (5 s ran out under load, with the
+	/// checks running beside the tests, round 20).
+	@MainActor
+	func removeStore() async throws {
+		let id = piDataStoreID(for: piDataDirectory(dataDirectory))
+		let deadline = ContinuousClock.now + .seconds(10)
+		while true {
+			do {
+				return try await WKWebsiteDataStore.remove(forIdentifier: id)
+			} catch let error as NSError where error.domain == "WKWebSiteDataStore" && error.code == 1 && ContinuousClock.now < deadline {
+				try await Task.sleep(for: .milliseconds(50))
+			}
+		}
 	}
 }
 
@@ -292,5 +326,12 @@ private final class Countdown: @unchecked Sendable {
 			left -= 1
 			return true
 		}
+	}
+}
+
+extension NSView {
+	/// The first web view in this view, if any.
+	var anyWebView: WKWebView? {
+		webView { _ in true }
 	}
 }

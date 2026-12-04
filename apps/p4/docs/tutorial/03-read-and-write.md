@@ -461,7 +461,8 @@ function orderOf(self: Self, store: Reference<typeof NotesStore>, notebook: stri
 
 /**
  * The caller's loaded pages, with their authors' names. A `listOf` member: the list and every read declared here are
- * followed only while the caller watches `list`. A new order starts the list again at its first page.
+ * followed only while the caller follows `list` (its hold names it, or a watch). A new order starts the list again at
+ * its first page.
  */
 function notesList(self: Self, store: Reference<typeof NotesStore>, people: Reference<typeof People>, notebook: string): NotesList {
   const args = self.derive([orderOf(self, store, notebook)], ([order]) => ({ notebook, order }));
@@ -536,7 +537,7 @@ export default defineFacet((_host, self) => {
   thingPage(self, NotesKind, {
     title: messages.message("kindTitle"),
     Icon: DescriptionIcon,
-    views: [{ view: "notes.notes", title: messages.message("view"), area: "main", View: NotesView }],
+    views: [{ view: "notes.notes", title: messages.message("view"), area: "main", View: NotesView, follow: ["list"] }],
     Settings: NotesSettings,
   });
   self.contribute(Translations, messages.translations);
@@ -557,7 +558,7 @@ import { messages } from "./messages.ts";
 export function NotesView({ ref }: ThingViewProps<typeof NotesKind>) {
   const read = withTicks(ref, "read");                         // typed | undefined; every drawn caller has Read
   const write = withTicks(ref, "write");                        // undefined without Write
-  const list = useWatch(read?.list);                             // watching starts the list read on the server
+  const list = useWatch(read?.list);                             // followed since the hold (`follow: ["list"]`)
   const action = useAction();
   const { run } = action;                                        // one function while the language stays
   const { t } = useMessages(messages);

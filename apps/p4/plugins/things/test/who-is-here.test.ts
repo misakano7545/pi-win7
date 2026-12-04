@@ -3,7 +3,8 @@
 // never a session's own agent there), the default "Show people from above", Make group (made through the real store),
 // Add (the picker; a put-in the store refuses at its turn shows its message), Invite (the link answered; a name typed
 // at once after it opens kept, at both widths); a reader
-// without Manage people gets the rows only, an agent they may not name as "an agent"; a guest sees only their own row.
+// without Manage people gets the rows only, an agent they may not name as "an agent"; a guest sees only their own row;
+// a person's or group's name opens their page through the view host, an agent's opens nothing.
 // Skipped without `P4_BROWSER_TESTS=1` and `CHROMIUM_BIN`.
 
 import assert from "node:assert/strict";
@@ -79,6 +80,9 @@ describe("Who is here", { skip: BROWSER_SKIP }, () => {
 			// Clicked once the sheet stopped moving in: the driver's click aims at where the field is when it reads it (a
 			// focus taken while it opens is kept: the cases below).
 			await w.page.browser.settled("[data-sheet-frame]");
+			// The invite groups come whole as the sheet opens: typed once they are in (the sheet grows with them).
+			await w.shows(`[data-things-picker="inviteGroup"] [data-things-pick]`);
+			await w.page.browser.settled("[data-sheet-frame]");
 			await w.page.browser.type("[data-things-invite-name]", "Kim");
 			await w.page.browser.click(`[data-things-invite-role="guest"]`);
 			await w.page.browser.click("[data-things-invite-go]");
@@ -145,6 +149,28 @@ describe("the Invite sheet as it opens", { skip: BROWSER_SKIP }, () => {
 			}
 		});
 	}
+});
+
+describe("Who is here's names", { skip: BROWSER_SKIP }, () => {
+	it("open a person's or a group's page through the view host; an agent's name opens nothing", async () => {
+		const w = await pageWorld();
+		try {
+			const { kids } = await people(w);
+			await w.probe("who");
+			await w.shows(`[data-things-party-open="${kids}"]`);
+			assert.ok(await w.gone(`[data-things-party="agent/${w.team}"] [data-things-party-open]`));
+			await w.page.browser.click(`[data-things-party-open="${kids}"]`);
+			// The full path from Pi (the page's view host resolves it).
+			await w.page.browser.wait(`location.pathname === "/w/${w.pi}/${w.team}/g/${kids.slice("group/".length)}"`);
+			await w.page.browser.back();
+			await w.shows(`[data-things-party-open="person/${w.page.as.id}"]`);
+			await w.page.browser.click(`[data-things-party-open="person/${w.page.as.id}"]`);
+			await w.page.browser.wait(`location.pathname === "/w/${w.pi}/${w.team}/p/${w.page.as.id}"`);
+			assert.deepEqual(w.page.browser.errors, []);
+		} finally {
+			await w.close();
+		}
+	});
 });
 
 describe("Who is here on every page", { skip: BROWSER_SKIP }, () => {

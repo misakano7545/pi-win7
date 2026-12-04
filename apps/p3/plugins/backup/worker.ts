@@ -1,24 +1,33 @@
-// The backup plugin on a session's worker: it turns the store's outbox on once the session is backed up, and uploads the
-// store through the server (`SessionBackup`) to the owner's target while it is.
+// The backup plugin on a session's worker: it turns the store's outbox on once the session is backed up, and uploads
+// the store through the server (`SessionBackup`) to the owner's target while it is.
 //
-// The outbox: on once the session is backed up (`SessionBackup.enabled`: its own choice, else the default), so it
-// records every commit for the upload. It is never turned off: when backup is turned off the session is only paused,
-// the outbox keeping the commits it recorded, so turning backup on again uploads only those. Turning the outbox off would
-// drop them, and the next upload would have to be a full copy. Turning it off for good is a separate action, later.
+// The outbox: on once the Pi is backed up (`SessionBackup.enabled`), so it records every commit for the upload. It is
+// never turned off: when backup is turned off the session is only paused, the outbox keeping the commits it recorded,
+// so turning backup on again uploads only those. Turning the outbox off would drop them, and the next upload would have
+// to be a full copy. Turning it off for good is a separate action, later.
 //
-// The uploads: one `BackupUploader` for the chosen target while the session is backed up, stopped when backup is turned
-// off (`paused`: `off`) or no target is chosen (`paused`: `no_target`), and made anew for another target (its bookmark
-// is its own). Every commit of the store starts an upload within seconds (`onCommitted`), one of what a person sent or
-// a finished answer within about 200 ms (the harness's commits, `isUrgentCommit`). As the worker stops, what is left
-// goes once more. While nothing uploads (paused, or stopped), a long pause or a large outbox drops its pending commits
-// (`pause.ts`); resuming then uploads a full copy.
+// The uploads (`StoreUploads`, as the server's own store's): one `BackupUploader` for the chosen target while the
+// session is backed up, paused when backup is turned off or no target is chosen. Every commit of the store starts an
+// upload within seconds (`onCommitted`), one of what a person sent or a finished answer within about 200 ms (the
+// harness's commits, `isUrgentCommit`). As the worker stops, what is left goes once more. While nothing uploads
+// (paused, or stopped), a long pause or a large outbox drops its pending commits (`pause.ts`); resuming then uploads a
+// full copy. An upload in flight and a state report on its way to the server keep the worker alive (`WorkerBusy`).
 
-import { BACKGROUND_CONTEXT, contribute, defineFacet, untilAborted } from "@earendil-works/p3/v1";
-import { type Harness, NodeExecutionEnv, SessionHarness, WorkerRuntime } from "@earendil-works/p3/v1/worker";
+import { BACKGROUND_CONTEXT, contribute, defineFacet, INPUT_ENTRY } from "@earendil-works/p3/v1";
+import {
+	FileSyncStateStore,
+	FlushScheduler,
+	type Harness,
+	NodeExecutionEnv,
+	SessionHarness,
+	uploadSession,
+	WorkerBusy,
+	WorkerRuntime,
+} from "@earendil-works/p3/v1/worker";
 import { ChunkedRemote } from "./chunked-remote.ts";
-import { type BackupStatus, SessionBackup } from "./contract.ts";
-import { PausedOutbox } from "./pause.ts";
-import { BackupUploader, bookmarksOf } from "./uploader.ts";
+import { SessionBackup } from "./contract.ts";
+import { StoreUploads } from "./store-uploads.ts";
+import { BackupUploader } from "./uploader.ts";
 
 export default defineFacet((host) => {
 	contribute(host, "backup.outbox", (self) => {
@@ -33,92 +42,72 @@ export default defineFacet((host) => {
 		const runtime = self.registry(WorkerRuntime);
 		const backup = self.get(SessionBackup, {});
 		const harness = self.registry(SessionHarness);
+		// An upload in flight keeps the worker alive: stopped in the middle, its link to the server closes and the slot is
+		// lost (its commits stay in the outbox until the worker runs again, maybe never for a session nobody opens).
+		const uploading = self.writable(false);
+		// A report on its way keeps it alive too: the last one (`synced`) ends the upload, and a worker stopping idle
+		// before the server stored it ended the call, so the session never showed synced (ERNDL-1412).
+		const reporting = self.writable(0);
+		self.contribute(
+			WorkerBusy,
+			self.derive([uploading, reporting], ([now, reports]) => (now ? 1 : 0) + reports),
+		);
 		self.onLive(async (ctx) => {
 			const { store, session, dir, host: worker } = runtime.value;
-			const files = new NodeExecutionEnv({ cwd: dir });
-			const pause = new PausedOutbox(store, files, dir);
-			// A status the server misses is replaced by the next one. A stopped uploader uploads nothing more: paused.
-			// With the target an uploader's status is for: `synced` with the current one catches the session up.
-			const report = (status: BackupStatus, target?: string) => {
-				if (status.state.kind === "stopped") void pause.paused(BACKGROUND_CONTEXT).catch(() => {});
-				void backup
-					.report({ status, ...(target === undefined ? {} : { target }) }, BACKGROUND_CONTEXT)
-					.catch(() => {});
-			};
 			const remote = new ChunkedRemote(session, (fn, context) =>
 				worker.root(async (inner) => fn(await inner.get(SessionBackup, {}), inner), context),
 			);
-			let running: { readonly target: string; readonly uploader: BackupUploader } | undefined;
-			const stopRunning = async () => {
-				const stopped = running;
-				running = undefined;
-				await stopped?.uploader.stop();
-			};
-			/** Starts, keeps or stops the uploader to match what the server says now. */
-			const follow = async () => {
-				const enabled = backup.enabled.value;
-				const target = backup.target.value;
-				if (!enabled || target === null) {
-					const was = running;
-					await stopRunning();
-					if (!enabled && was !== undefined) report({ state: { kind: "paused", reason: "off" }, at: Date.now() });
-					if (enabled) report({ state: { kind: "paused", reason: "no_target" }, at: Date.now() });
-					// Backed up, or was (its outbox is on): paused. A session never backed up has nothing to drop.
-					if (enabled || store.outbox !== undefined) await pause.paused(BACKGROUND_CONTEXT);
-					return;
-				}
-				if (running?.target === target) return;
-				await stopRunning();
-				// Uploads run (or retry, offline): nothing pending is dropped.
-				await pause.resumed(BACKGROUND_CONTEXT);
-				const uploader = new BackupUploader({
-					store,
-					session,
-					device: backup.device.value,
-					remote,
-					bookmarks: bookmarksOf(dir, target),
-					files,
-					report: (status) => report(status, target),
-					describe: (copy, at, context) =>
-						worker.root(async (inner) => {
-							await (await inner.get(SessionBackup, {})).describe({ copy, at }, inner);
-						}, context),
-				});
-				running = { target, uploader };
-			};
-			const stops: (() => unknown)[] = [];
+			const files = new NodeExecutionEnv({ cwd: dir });
+			const uploads = new StoreUploads({
+				store,
+				dir,
+				files,
+				on: () => backup.enabled.value,
+				target: () => backup.target.value ?? undefined,
+				uploader: (bookmarks, report) =>
+					new BackupUploader({
+						sync: { uploadSession, FlushScheduler, FileSyncStateStore },
+						store,
+						session,
+						device: backup.device.value,
+						remote,
+						bookmarks,
+						files,
+						report,
+						describe: (copy, at, context) =>
+							worker.root(async (inner) => {
+								await (await inner.get(SessionBackup, {})).describe({ copy, at }, inner);
+							}, context),
+					}),
+				// A status the server misses is replaced by the next one. With the target an uploader's status is for:
+				// `synced` with the current one catches the session up.
+				report: (status, target) => {
+					uploading.set(status.state.kind === "uploading");
+					const call = backup
+						.report({ status, ...(target === undefined ? {} : { target }) }, BACKGROUND_CONTEXT)
+						.catch(() => {});
+					// Once this attempt ended (the worker stopping, a reload) its count went with its contribution.
+					const counted = () => ctx.abortSignal?.aborted !== true;
+					if (!counted()) return;
+					reporting.set(reporting.value + 1);
+					void call.then(() => {
+						if (counted()) reporting.set(reporting.value - 1);
+					});
+				},
+			});
 			let observation: { detach(): void } | undefined;
+			const harnesses = await harness.watch(ctx);
 			try {
-				const unsubscribe = store.onCommitted(
-					() => {
-						running?.uploader.committed(false);
-						pause.committed(BACKGROUND_CONTEXT);
-					},
-					() => {},
-				);
-				stops.push(unsubscribe);
-				for (const watchable of [backup.enabled, backup.target]) {
-					const watch = await watchable.watch(ctx);
-					stops.push(() => watch.stop());
-					watch.start(async () => follow());
-				}
-				const harnesses = await harness.watch(ctx);
-				stops.push(() => harnesses.stop());
 				harnesses.start(async (call) => {
 					if (call.kind !== "value") return;
 					observation?.detach();
 					observation =
-						call.value === undefined ? undefined : followUrgent(call.value.durable, () => running?.uploader);
+						call.value === undefined ? undefined : followUrgent(call.value.durable, () => uploads.uploader);
 				});
-				await follow();
-				await untilAborted(ctx);
+				await uploads.run([backup.enabled, backup.target], ctx);
 			} finally {
 				observation?.detach();
-				for (const stop of stops) await stop();
-				// The worker is stopping: what is left goes now. A failure keeps it in the outbox for the next start.
-				const last = running;
-				running = undefined;
-				await last?.uploader.close().catch(() => {});
+				await harnesses.stop();
 			}
 		});
 	});
@@ -143,8 +132,11 @@ export function followUrgent(
 /** One commit of the session's Durable, as its harness publishes it. */
 type CommitPublication = Parameters<Parameters<Harness["observeCommits"]>[0]["advance"]>[0];
 
-/** Entries that should leave the machine soon: what a person sent and an answer. */
-const URGENT_ENTRIES: ReadonlySet<string> = new Set(["pi.user", "pi.assistant"]);
+/**
+ * Entries that should leave the machine soon: an input and an answer. `pi.user` is an input too: Durable's own
+ * continuations, and inputs placed before authors were recorded.
+ */
+const URGENT_ENTRIES: ReadonlySet<string> = new Set([INPUT_ENTRY, "pi.user", "pi.assistant"]);
 
 /**
  * Whether a session commit should be uploaded soon (about 200 ms) rather than with the next ordinary flush (5 s): what

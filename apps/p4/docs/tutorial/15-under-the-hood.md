@@ -114,11 +114,11 @@ or none.
 | `things.preferences` | one value per person and key |
 
 Deletion runs as the `things.retire` job (below). A make is two jobs, each only when a part has the hook:
-`things.making`, one per part with a `making` hook (a workspace and each of its fixed things), from that part's first
+`things.making`, one per part with a `making` hook (a workspace and each thing it is made with), from that part's first
 write until the make commits (cut off by a crash, its finish clears what `making` may have prepared, unless the thing
-committed) and `things.made`, a thing kind's (a fixed thing's too), started in the commit with the input, run again
-after a restart until `made` succeeded; a workspace kind has no `made`. `things.things.fixed` marks a fixed thing,
-written in its workspace's make commit.
+committed) and `things.made`, one per part with a `made` hook (a thing kind's with its input, a workspace kind's with
+none), started in the commit, run again after a restart until `made` succeeded. `things.things.fixed` marks a fixed
+thing, written in its workspace's make commit.
 
 ## One commit per write
 
@@ -154,8 +154,9 @@ The rules go top down, as chapters 3 to 7 taught them:
 5. **At least one tick lets him in.** With none, the thing doesn't exist for him (except as a bare row in a manager's
    listing, chapter 12).
 
-Lists (chapter 5's `useThings`, chapter 12's `useChildren`, Who may) are **probes** over the index: each is asked again
-only after a commit that can change it, and pages through the index with bookmarks the things layer keeps. The
+Lists (chapter 5's `useThings`, a level's `children`, Who may) are **probes** over the index: each is asked again
+only after a commit that can change it. A small list (a workspace's things, people and children) is told whole, then as
+row diffs; a list that can grow without bound (a Selection, chapter 12) pages with the ends Chord keeps. The
 hidden-names rule (chapter 5) is applied there, once, for every list.
 
 ## Admission and seals

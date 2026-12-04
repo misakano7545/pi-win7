@@ -41,9 +41,14 @@ import type {
 	TickLine,
 	WorkspaceLine,
 } from "./caches.ts";
+import { partyKey } from "./contract.ts";
 import { addTo, removeFrom } from "./keyed-sets.ts";
+import type { ChildRow } from "./lists.ts";
 import type { Mark, MarkValue } from "./marks.ts";
+import type { PathAsker, PathsHold } from "./presence-paths.ts";
+import { type SelectionRow, sortRefusal, type ViewShape, type ViewSpec } from "./selection-spec.ts";
 import type { SummaryReads } from "./summaries.ts";
+import { pathOf } from "./tables.ts";
 import {
 	type Befores,
 	type Candidate,
@@ -56,7 +61,6 @@ import {
 	type ViewOp,
 	type WorldReads,
 } from "./world-view.ts";
-import { sortRefusal, type ViewRow, type ViewShape, type ViewSpec } from "./world-view-spec.ts";
 
 /** What the views read of the World besides `WorldReads`: the kinds a spec selects, the declared marks, summaries. */
 export type ViewsWorld = Omit<WorldReads, "pathNames" | "knownNames" | "summaryIn" | "summaryOf" | "report"> & {
@@ -70,6 +74,8 @@ export type ViewsWorld = Omit<WorldReads, "pathNames" | "knownNames" | "summaryI
 	marks(): ReadonlyMap<string, TableItem<Mark>>;
 	/** Whether person `person` is an owner now. */
 	isOwner(person: string): boolean;
+	/** Holds the paths to presence of `viewer` (a person or an agent), for a children view (`presence-paths.ts`). */
+	holdPaths(viewer: PathAsker): PathsHold;
 	/** The party keys of person `person` now (their person, their groups). */
 	partiesOf(person: string): readonly string[];
 };
@@ -109,7 +115,7 @@ export class Views implements WorldReads {
 	readonly #memoized = new Map<string, Set<ViewerState>>();
 	/** The views ordering by places (`group` or a text sort `where`): a container's rename builds them again. */
 	readonly #placeReaders = new Set<View>();
-	/** The views of registered World views, each with its name and the spec it was opened with (`attach`). */
+	/** The views of registered Selections, each with its name and the spec it was opened with (`attach`). */
 	readonly #named = new Map<View, Named>();
 	/** The screens attached (`attach`): ended when the World closes. */
 	readonly #holds = new Set<ViewHold>();
@@ -208,6 +214,7 @@ export class Views implements WorldReads {
 	/** Closes `view` (its last screen went): its viewer goes with its last view. */
 	close(view: View): void {
 		if (!this.#views.delete(view)) return;
+		view.paths?.release();
 		this.#byId.delete(view.id);
 		this.#named.delete(view);
 		this.#unfile(view);
@@ -232,10 +239,10 @@ export class Views implements WorldReads {
 	}
 
 	/**
-	 * Attaches one screen's `observer` to the view of registered World view `name` (its spec now `registered`,
+	 * Attaches one screen's `observer` to the view of registered Selection `name` (its spec now `registered`,
 	 * `undefined`: no plugin registers it) as `frame` sees it: the open view of the same key, else one opened now. A
 	 * spec that does not resolve (no registration; a mark nobody declares, a summary field a kind lacks, things for a
-	 * non-owner) holds nothing, reported. The key is built once, O(|keep|).
+	 * non-owner) holds nothing, reported. The key is built once.
 	 */
 	attach(
 		name: string,
@@ -262,42 +269,10 @@ export class Views implements WorldReads {
 	}
 
 	#hold(named: Named, frame: ViewFrame, observer: OrderedValueObserver<Ref>, context: Context): ViewHold {
-		const hold = new ViewHold(this, observer, frame, context);
-		hold.view = this.#viewOf(named, frame);
+		const hold = new ViewHold(this, observer, this.#viewOf(named, frame), context);
 		hold.view.observers.add(hold.told);
 		this.#holds.add(hold);
 		return hold;
-	}
-
-	/**
-	 * Re-points `hold` (its screen's `since` and `keep` changed): its view moved in place when it holds the view alone
-	 * and no view has the new key (O(rows that change), its observers told the splices), else the view of the new key
-	 * (opened if absent) whose rows `hold` is told whole, the old one let go (closed with its last screen). A view
-	 * other screens share is never moved.
-	 */
-	point(hold: ViewHold, since: number, keep: readonly string[]): void {
-		const view = hold.view;
-		const named = this.#named.get(view);
-		if (named === undefined || !this.#views.has(view)) return;
-		const frame: ViewFrame = { ...hold.frame, since, keep };
-		const key = viewKey(named.name, frame);
-		if (key === view.id) return;
-		hold.frame = frame;
-		if (view.observers.size === 1 && !this.#byId.has(key)) {
-			this.#byId.delete(view.id);
-			view.id = key;
-			this.#byId.set(key, view);
-			view.spec = { ...view.spec, since, keep: [...keep] };
-			if (since !== view.since) view.setSince(since);
-			view.setKeep(keep);
-			return;
-		}
-		const next = this.#viewOf(named, frame);
-		view.observers.delete(hold.told);
-		if (view.observers.size === 0) this.close(view);
-		hold.view = next;
-		next.observers.add(hold.told);
-		hold.told(["r", next.rows], next.rows);
 	}
 
 	/** Lets go of `hold` (its screen's source detached): its view closed with its last screen. */
@@ -309,7 +284,7 @@ export class Views implements WorldReads {
 
 	/**
 	 * The registrations changed (`registeredOf`: each name's spec now, `undefined`: none): each view of a name whose
-	 * spec is another resolved and built again with it (its viewer, scope, `since` and `keep` kept, the marks it reads
+	 * spec is another resolved and built again with it (its viewer, scope and `since` kept, the marks it reads
 	 * copied and those its viewer's views no longer read dropped), its screens told its rows whole; one no longer
 	 * registered holds nothing, reported.
 	 */
@@ -321,7 +296,7 @@ export class Views implements WorldReads {
 			if (registered === named.registered) continue;
 			named.registered = registered;
 			this.#unfile(view);
-			const frame = { viewer: view.spec.viewer, under: view.spec.under, since: view.since, keep: [...view.keep] };
+			const frame = { viewer: view.spec.viewer, under: view.spec.under, since: view.since };
 			const spec = specOf(registered, frame);
 			view.respec(spec, this.#resolveNamed(named.name, registered, spec));
 			// The marks the new spec reads, copied before it builds (as an opening does); those no view reads, dropped.
@@ -342,7 +317,9 @@ export class Views implements WorldReads {
 		const spec = specOf(registered, frame);
 		const resolved = this.#resolveNamed(name, registered, spec);
 		const state = this.#viewer(spec.viewer);
-		const view = new View(key, spec, resolved ?? UNRESOLVED, state, this);
+		// A children list shows the workspaces toward its viewer's presence too (inert): it reads their paths.
+		const paths = named.built ? this.#pathsOf(spec.viewer) : undefined;
+		const view = new View(key, spec, resolved ?? UNRESOLVED, state, this, paths);
 		view.redeclare(resolved);
 		for (const mark of view.resolved.marks.keys()) this.#readMarks(state, mark);
 		view.build();
@@ -353,16 +330,27 @@ export class Views implements WorldReads {
 		return view;
 	}
 
-	/** `spec` (World view `name`'s, registered as `registered`) resolved, or `undefined` (reported): it holds nothing. */
+	/** The paths to presence a children view of `viewer` reads: a person's or an agent's, none for anyone else. */
+	#pathsOf(viewer: ViewSpec["viewer"]): PathsHold | undefined {
+		switch (viewer.kind) {
+			case "person":
+			case "agent":
+				return this.#w.holdPaths(viewer);
+			default:
+				return undefined;
+		}
+	}
+
+	/** `spec` (Selection `name`'s, registered as `registered`) resolved, or `undefined` (reported): it holds nothing. */
 	#resolveNamed(name: string, registered: ViewShape | undefined, spec: ViewSpec): Resolved | undefined {
 		if (registered === undefined) {
-			reportError(`things: no plugin registers the World view ${name}; it holds nothing`, undefined, this.#context);
+			reportError(`things: no plugin registers the Selection ${name}; it holds nothing`, undefined, this.#context);
 			return undefined;
 		}
 		try {
 			return this.#resolve(spec);
 		} catch (error) {
-			reportError(`things: the World view ${name} does not resolve; it holds nothing`, error, this.#context);
+			reportError(`things: the Selection ${name} does not resolve; it holds nothing`, error, this.#context);
 			return undefined;
 		}
 	}
@@ -447,24 +435,14 @@ export class Views implements WorldReads {
 		};
 	}
 
-	/** Moves `view`'s `since` on (its screen's), its observers told. */
-	moveSince(view: View, since: number): void {
-		view.setSince(since);
-	}
-
-	/** Replaces `view`'s `keep` (its screen's open rows), its observers told. */
-	keepOpen(view: View, keep: readonly string[]): void {
-		view.setKeep(keep);
-	}
-
 	/** Every spec rule the types can't state, checked at open: the marks it names exist, its sort keys fit, its kinds. */
 	#resolve(spec: ViewSpec): Resolved {
 		const declared = this.#w.marks();
+		// Its rows carry every mark the viewer has on them: it reads every declared mark.
 		const marks = new Map<string, Mark>();
+		for (const [name, { value }] of declared) marks.set(name, value);
 		const need = (name: string) => {
-			const mark = declared.get(name)?.value;
-			if (mark === undefined) throw invalid("args", `things: no mark ${name}`);
-			marks.set(name, mark);
+			if (!marks.has(name)) throw invalid("args", `things: no mark ${name}`);
 		};
 		for (const condition of conditionsOf(spec.where))
 			if (condition.op === "mine" || condition.op === "before") need(condition.mark);
@@ -499,7 +477,7 @@ export class Views implements WorldReads {
 				throw invalid("args", `things: summary field ${sort.field} is a text: it sorts ascending`);
 			texts.add(sort.field);
 		}
-		return { lineKinds: lines, thingKinds: things, marks, texts };
+		return { lineKinds: spec.of.kind === "lines" ? "every" : lines, thingKinds: things, marks, texts };
 	}
 
 	/**
@@ -523,7 +501,7 @@ export class Views implements WorldReads {
 
 	/** The viewer state of `viewer`, made once while a view of it is open. */
 	#viewer(viewer: ViewSpec["viewer"]): ViewerState {
-		const key = viewer.kind === "person" ? `person/${viewer.person}` : `group/${viewer.group}`;
+		const key = viewerKey(viewer);
 		let state = this.#viewers.get(key);
 		if (state === undefined) {
 			state = { key, viewer, owner: false, parties: [], marks: new Map(), paths: new Map() };
@@ -536,10 +514,19 @@ export class Views implements WorldReads {
 	/** Reads `state`'s owner flag and parties again, filed under each party. */
 	#fill(state: ViewerState): void {
 		for (const party of state.parties) removeFrom(this.#viewersOf, party, state);
-		if (state.viewer.kind === "group") state.parties = [state.key];
-		else {
-			state.owner = this.#w.isOwner(state.viewer.person);
-			state.parties = this.#w.partiesOf(state.viewer.person);
+		const { viewer } = state;
+		switch (viewer.kind) {
+			case "person":
+				state.owner = this.#w.isOwner(viewer.person);
+				state.parties = this.#w.partiesOf(viewer.person);
+				break;
+			case "group":
+			case "agent":
+				state.parties = [state.key];
+				break;
+			case "server":
+				state.owner = true;
+				break;
 		}
 		for (const party of state.parties) addTo(this.#viewersOf, party, state);
 	}
@@ -683,11 +670,13 @@ export class Views implements WorldReads {
 		for (const { before, after } of b.lines.values()) {
 			const line = (after ?? before)!;
 			if (before !== undefined && after !== undefined) {
-				if (before.parent !== after.parent || before.pathText !== after.pathText) {
-					for (const state of this.#viewers.values()) this.#forgetFor(state, "");
-					for (const view of this.#views) rebuild(view);
-					return;
+				// A moved workspace (a new parent): what its move reaches, once for its subtree. A line below it whose
+				// path text changed with it is part of that walk.
+				if (before.parent !== after.parent) {
+					this.#moved(before, after, touch, rebuild);
+					continue;
 				}
+				if (before.pathText !== after.pathText) continue;
 				if (before.showsPeople !== after.showsPeople) this.#at(after.workspace, undefined, touch, rebuild);
 				if (before.name !== after.name) {
 					if (this.c.workspaces.index("children").get(after.workspace).size > 0) {
@@ -718,6 +707,49 @@ export class Views implements WorldReads {
 			this.#ancestors(line.pathText, false, (view) => {
 				if (view.selects("line", line.kind)) touch(view, { table: "line", id: line.workspace }, swap);
 			});
+		}
+	}
+
+	/**
+	 * A workspace moved from `before`'s place to `after`'s (target §8, "Moving a workspace"): every viewer's place keys
+	 * at and below it forgotten (its names and who is present there may differ); the views scoped at or below it built
+	 * again; the views scoped above its old or its new place reached by what the move changes for them: a `here` view
+	 * the child of its scope on each of the two paths (the moved one right below its old and new parent; above them,
+	 * whether that child still leads toward a children view's viewer), a deep view its subtree's lines and links as
+	 * candidates, or built again when it orders by places (`where`); every other view untouched. O(depth + subtree),
+	 * the views found by scope.
+	 */
+	#moved(
+		before: WorkspaceLine,
+		after: WorkspaceLine,
+		touch: (view: View, candidate: Candidate) => void,
+		rebuild: (view: View) => void,
+	): void {
+		this.#forgetPaths(after.pathText);
+		// Its old parent may have lost its last child and its new one gained a first: their names change with their
+		// role (a container's, a leaf's), as a removal's and a make's do.
+		this.#forget(before.parent);
+		this.#forget(after.parent);
+		// Index `under` holds the moved line itself too.
+		for (const at of this.c.workspaces.index("under").get(after.pathText).values()) {
+			for (const view of this.#here.get(at.workspace) ?? []) rebuild(view);
+			for (const view of this.#deep.get(at.workspace) ?? []) rebuild(view);
+		}
+		// A view scoped above takes the child of its scope on each path (a `here` view); a deep one, once whichever paths
+		// pass its scope (their shared ancestors), the moved subtree's candidates it selects (`candidatesAt`: its kinds,
+		// no link for a view of no thing kind), or is built again when it orders by places.
+		const deep = new Set<View>();
+		for (const path of [before.pathText, after.pathText]) {
+			const ids = pathOf(path).slice(0, -1);
+			ids.forEach((id, i) => {
+				const child = i + 1 < ids.length ? ids[i + 1]! : after.workspace;
+				for (const view of this.#here.get(id) ?? []) touch(view, { table: "line", id: child });
+				for (const view of this.#deep.get(id) ?? []) deep.add(view);
+			});
+		}
+		for (const view of deep) {
+			if (this.#placeReaders.has(view)) rebuild(view);
+			else for (const candidate of view.candidatesAt(after)) touch(view, candidate);
 		}
 	}
 
@@ -762,8 +794,10 @@ export class Views implements WorldReads {
 		}
 		if (!line.pathText.startsWith(scope.pathText)) return;
 		if (view.spec.depth === "here") {
-			// Right in the scope: the line's own row is all a presence change at it reaches.
+			// Right in the scope: the line's own row is all a presence change at it reaches. Deeper, in a children
+			// view, the scope's child on its path: whether that child leads toward the viewer's presence may change.
 			if (line.parent === scope.workspace) touch(view, { table: "line", id: line.workspace });
+			else if (view.paths !== undefined) touch(view, { table: "line", id: childOnPath(line, scope) });
 			return;
 		}
 		if (this.c.workspaces.index("children").get(line.workspace).size > 0) {
@@ -788,16 +822,25 @@ export class Views implements WorldReads {
 				if (after === undefined) rows.delete(row.row);
 				else rows.set(row.row, markValue(after));
 			}
-			for (const view of this.#byViewer.get(`person/${row.person}`) ?? []) {
-				if (!view.readsMark(row.mark)) continue;
-				const line = this.c.workspaces.get({ workspace: row.row });
-				if (line !== undefined) {
-					if (view.selects("line", line.kind)) touch(view, { table: "line", id: row.row });
-					continue;
-				}
-				for (const link of this.c.links.index("byThing").get(row.row).values()) {
-					touch(view, { table: "link", thing: row.row, at: link.workspace });
-				}
+			// No view of the person open: nothing reads the mark.
+			if (state === undefined) continue;
+			// Routed by where the row sits, as a write of it is (`#ancestors`: only the views whose scope can hold it),
+			// to the person's views that read the mark and select its kind: a line's place, or each of a thing's links.
+			const line = this.c.workspaces.get({ workspace: row.row });
+			if (line !== undefined) {
+				this.#ancestors(line.pathText, false, (view) => {
+					if (view.state === state && view.readsMark(row.mark) && view.selects("line", line.kind))
+						touch(view, { table: "line", id: row.row });
+				});
+				continue;
+			}
+			for (const link of this.c.links.index("byThing").get(row.row).values()) {
+				const place = this.c.workspaces.get({ workspace: link.workspace });
+				if (place === undefined) continue;
+				this.#ancestors(place.pathText, true, (view) => {
+					if (view.state === state && view.readsMark(row.mark) && view.selects("link", link.of))
+						touch(view, { table: "link", thing: row.row, at: link.workspace });
+				});
 			}
 		}
 	}
@@ -818,6 +861,11 @@ export class Views implements WorldReads {
 			for (const view of this.#deep.get(id) ?? []) visit(view);
 		}
 	}
+}
+
+/** The workspace right below `scope` on the path of `line`, a line below it (the path text holds the ids). */
+function childOnPath(line: WorkspaceLine, scope: WorkspaceLine): string {
+	return line.pathText.slice(scope.pathText.length).split("/", 1)[0]!;
 }
 
 /** Whether a line's change leaves everything a view reads, shows or admits by as it was. */
@@ -872,44 +920,32 @@ function nested<V>(maps: Map<string, Map<string, V>>, key: string): Map<string, 
 	return map;
 }
 
-/** What one screen sees a registered World view as: its viewer (the caller), scope, `since` and `keep`. */
-export type ViewFrame = {
-	readonly viewer: ViewSpec["viewer"];
-	readonly under: string;
-	readonly since: number;
-	readonly keep: readonly string[];
-};
+/** What one screen sees a registered Selection as: its viewer (the caller), scope and `since`. */
+export type ViewFrame = { readonly viewer: ViewSpec["viewer"]; readonly under: string; readonly since: number };
 
 /**
- * One screen's attachment to a World view (`Views.attach`): its source's observer, told the view's changes as the
- * owner's values (Chord's ordered source with `project`: each call applied at once), what it sees the view as, and the
- * view it reads now (another after a re-point, `Views.point`): what its windows project through.
+ * One screen's attachment to a Selection's view (`Views.attach`): its source's observer, told the view's changes as the
+ * owner's values (Chord's ordered source with `project`: each call applied at once), and the view it reads: what its
+ * windows project through.
  */
 export class ViewHold {
 	readonly #views: Views;
 	readonly observer: OrderedValueObserver<Ref>;
-	frame: ViewFrame;
-	/** Set by `Views.attach` before it is told anything. */
-	view!: View;
+	readonly view: View;
 	/** Its view's observer: each change one call of its source's observer. */
 	readonly told: (op: ViewOp, rows: readonly Ref[]) => void;
 
-	constructor(views: Views, observer: OrderedValueObserver<Ref>, frame: ViewFrame, context: Context) {
+	constructor(views: Views, observer: OrderedValueObserver<Ref>, view: View, context: Context) {
 		this.#views = views;
 		this.observer = observer;
-		this.frame = frame;
+		this.view = view;
 		this.told = (op, rows) => observer.advance({ kind: "value", value: rows, ops: [op], retired: false }, context);
 	}
 
-	/** Re-points it to its screen's `since` and `keep` now (`Views.point`). */
-	point(since: number, keep: readonly string[]): void {
-		this.#views.point(this, since, keep);
-	}
-
-	/** Lets go of it (`Views.detach`). */
-	detach(): void {
+	/** Lets go of it (`Views.detach`): a property, since Chord's ordered source calls an attachment's `detach` unbound. */
+	readonly detach = (): void => {
 		this.#views.detach(this);
-	}
+	};
 
 	/** Its view's rows now, in its order: the cached records themselves. */
 	get value(): readonly Ref[] {
@@ -917,23 +953,32 @@ export class ViewHold {
 	}
 
 	/** The row a page shows for `ref`, as its view now projects it. */
-	project(ref: Ref): ViewRow {
+	project(ref: Ref): SelectionRow {
 		return this.view.project(ref);
+	}
+
+	/** The row a children list shows for `line` (`View.projectChild`). */
+	projectChild(line: WorkspaceLine): ChildRow {
+		return this.view.projectChild(line);
 	}
 }
 
-/** A view's key among the open views: its registered name and what its screen sees it as, built once, O(|keep|). */
-function viewKey(name: string, { viewer, under, since, keep }: ViewFrame): string {
-	const who = viewer.kind === "person" ? `person/${viewer.person}` : `group/${viewer.group}`;
-	return `${name}\n${under}\n${who}\n${since}\n${keep.join("\n")}`;
+/** A view's key among the open views: its registered name and what its screen sees it as, built once. */
+function viewKey(name: string, { viewer, under, since }: ViewFrame): string {
+	return `${name}\n${under}\n${viewerKey(viewer)}\n${since}`;
 }
 
-/** The view spec of registered World view `registered` as `frame` sees it (none registered: one selecting nothing). */
-function specOf(registered: ViewShape | undefined, { viewer, under, since, keep }: ViewFrame): ViewSpec {
-	return { ...(registered ?? NOTHING_REGISTERED), viewer, under, since, keep: [...keep] };
+/** A viewer's key: its party's key (`person/<id>`, `group/<id>`, `agent/<session>`), or `server`. */
+function viewerKey(viewer: ViewSpec["viewer"]): string {
+	return viewer.kind === "server" ? "server" : partyKey(viewer);
 }
 
-/** What a view of a World view no plugin registers is opened with: it selects nothing (and holds nothing). */
+/** The view spec of registered Selection `registered` as `frame` sees it (none registered: one selecting nothing). */
+function specOf(registered: ViewShape | undefined, { viewer, under, since }: ViewFrame): ViewSpec {
+	return { ...(registered ?? NOTHING_REGISTERED), viewer, under, since };
+}
+
+/** What a view of a Selection no plugin registers is opened with: it selects nothing (and holds nothing). */
 const NOTHING_REGISTERED: ViewShape = { of: { kind: "kinds", kinds: [] }, depth: "here", sort: [] };
 
 /**

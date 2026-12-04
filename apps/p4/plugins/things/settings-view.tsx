@@ -11,9 +11,7 @@ import {
 	Button,
 	Collapsible,
 	Dropdown,
-	Field,
 	Heading,
-	Input,
 	SelectionControlAndLabel,
 	Stack,
 	Switch,
@@ -47,6 +45,7 @@ import { ActionError } from "./action-error.tsx";
 import { useDialog } from "./dialog.ts";
 import { page } from "./page-messages.ts";
 import styles from "./page-parts.module.css";
+import { RenameField } from "./rename-field.tsx";
 import { messageOf } from "./texts.ts";
 import { WorkspacePages } from "./thing-page.ts";
 
@@ -69,8 +68,9 @@ function WorkspaceSettings({ workspace, narrow }: { readonly workspace: string; 
 	const { t } = useMessages(page);
 	const held = useWorkspace(workspace);
 	const info = useWatch(held.kind === "ready" ? held.ref.info : undefined);
-	const parent = info?.parent?.kind === "above" ? info.parent.workspace : undefined;
-	if (info === undefined) return null;
+	// An inert holder has no settings (nothing here is theirs to change).
+	if (info?.present !== true) return null;
+	const parent = info.parent ?? undefined;
 	return (
 		<>
 			<Section first marker="general" narrow={narrow} title={t("general")}>
@@ -125,7 +125,7 @@ function ThingSettings({
 	return (
 		<>
 			<Section first marker="general" narrow={narrow} title={t("general")}>
-				{row.from.kind === "here" ? (
+				{row.from === null ? (
 					<>
 						<General
 							kind={row.kind}
@@ -148,7 +148,7 @@ function ThingSettings({
 				) : (
 					<Stack gap="small">
 						<Heading level={4}>{names.thing(row.kind, row.name)}</Heading>
-						<FromLabel origin={row.from} />
+						<FromLabel from={row.from} />
 						{hide === undefined ? null : (
 							<SelectionControlAndLabel
 								control={
@@ -175,9 +175,9 @@ function ThingSettings({
 }
 
 /**
- * Why a fixed thing has no Remove, Delete or Move (target §8, "Fixed things"): one line under its name, worded by the
- * kind of `workspace`, the workspace it belongs to (`workspacePage`'s `fixedLine`), else the things layer's generic
- * one; nothing until that kind is known, so the line never changes its words.
+ * Why a fixed thing has no Remove, Delete or Move (target §8, "Things a workspace is made with"): one line under its
+ * name, worded by the kind of `workspace`, the workspace it belongs to (`workspacePage`'s `fixedLine`), else the things
+ * layer's generic one; nothing until that kind is known, so the line never changes its words.
  */
 function FixedLine({ workspace }: { readonly workspace: string }) {
 	const { t } = useMessages(page);
@@ -268,7 +268,8 @@ function GeneralOf({ parent, ...props }: GeneralProps & { readonly parent: strin
 
 /**
  * General as shown; Opens with offers the views the page offers for `target` (its View menu's, Settings aside): a
- * workspace's all-workspace views, its kind's own and its inherited app; a thing's kind's and interface's.
+ * workspace's kind's own views, the all-workspace views offered on its kind and those on every kind; a thing's kind's
+ * and interface's.
  */
 function GeneralView({
 	name,
@@ -297,7 +298,6 @@ function GeneralView({
 	const choices = (useViewChoices(target, "page") ?? []).flatMap((choice) => (choice.kind === "view" ? [choice] : []));
 	const text = useMessageText();
 	const action = useAction();
-	const [draft, setDraft] = useState<string | undefined>(undefined);
 	const shown = names.thing(kind, name);
 	return (
 		<Stack data-things-general={parentHeld ? "held" : "loading"} gap="small">
@@ -306,29 +306,7 @@ function GeneralView({
 					{shown}
 				</Heading>
 			) : (
-				<Stack align="end" direction="row" gap="small" wrap="wrap">
-					<Field.Root>
-						<Field.Label>{t("name")}</Field.Label>
-						<Input
-							data-things-rename-input=""
-							onValueChange={(value: string) => setDraft(value)}
-							value={draft ?? name}
-						/>
-					</Field.Root>
-					<Button
-						data-things-rename=""
-						disabled={draft === undefined || draft.trim() === "" || draft.trim() === name || action.pending}
-						hierarchy="secondary"
-						onClick={() =>
-							action.run(async (ctx) => {
-								await renamed(rename, (draft ?? name).trim(), ctx);
-								setDraft(undefined);
-							})
-						}
-					>
-						{t("rename")}
-					</Button>
-				</Stack>
+				<RenameField name={name} onRename={(next, ctx) => renamed(rename, next, ctx)} />
 			)}
 			{rename === undefined || choices.length === 0 ? null : (
 				<Dropdown.Root
@@ -479,7 +457,7 @@ function Confirm({
 									}
 									throw failure;
 								}
-								host.openTarget({ kind: "workspace", workspace }, "settings");
+								host.openTarget({ kind: "workspace", workspace }, SETTINGS);
 							})
 						}
 						semantic="negative"
@@ -499,3 +477,6 @@ function Confirm({
 function isLastLink(failure: unknown): boolean {
 	return messageOf(failure)?.key === "lastLink";
 }
+
+/** The Settings face, as a view host takes it. */
+const SETTINGS = { kind: "settings" } as const;

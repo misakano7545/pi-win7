@@ -1,14 +1,15 @@
 // The backup plugin on a session's worker (plugin tier): the store's outbox is turned on once the session is backed up,
 // and stays on when backup is turned off (the session is only paused); the uploads follow the server: paused
-// `no_target` while none is chosen, uploading once one is, a bookmark per target, paused `off` when backup is turned
-// off; a paused session's pending commits are dropped past 7 days or 2,500 commits; what a person sent or an answer
-// is urgent. A stand-in server serves `SessionBackup` with what the test sets.
+// `no_target` while none is chosen, uploading once one is (the worker kept busy meanwhile, and while a report is on its
+// way to the server), a bookmark per target,
+// paused `off` when backup is turned off; a paused session's pending commits are dropped past 30 days;
+// what a person sent or an answer is urgent. A stand-in server serves `SessionBackup` with what the test sets.
 
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
 	arr,
@@ -28,9 +29,10 @@ import {
 	union,
 } from "@earendil-works/p3/v1";
 import { testPlugin } from "@earendil-works/p3/v1/testing";
-import { SessionHarness, WorkerRuntime } from "@earendil-works/p3/v1/worker";
+import { SessionHarness, WorkerBusy, WorkerRuntime } from "@earendil-works/p3/v1/worker";
 import { eventually } from "../../../test/until.ts";
 import { BackupStatus, SessionBackup } from "../contract.ts";
+import { MAX_PAUSE_MS } from "../pause.ts";
 import { followUrgent, isUrgentCommit } from "../worker.ts";
 
 /** The plugin's directory. */
@@ -61,6 +63,15 @@ const Value = local("backup-test.value", {
 		reports: method(obj({}), arr(BackupStatus)),
 	},
 });
+
+/** While set, the stand-in's `begin` waits for it: an upload held in flight. */
+let held: Promise<void> | undefined;
+
+/** While set, the stand-in's `report` of a `synced` state waits for it: a report held on its way. */
+let heldSynced: Promise<void> | undefined;
+
+/** How many `synced` reports reached the stand-in, held or not. */
+let syncedArrived = 0;
 
 /**
  * A stand-in server: `SessionBackup` for any worker, its `enabled` and `target` set through `Switch`, its reports kept.
@@ -103,8 +114,17 @@ const standIn = defineFacet((host) => {
 			enabled: value.enabled,
 			device: constant("dev-test"),
 			target: value.target,
-			report: ({ status }, ctx) => value.report(status, ctx),
-			begin: async () => ({ kind: "result", result: { type: "created" } }),
+			report: async ({ status }, ctx) => {
+				if (status.state.kind === "synced") {
+					syncedArrived++;
+					await heldSynced;
+				}
+				return value.report(status, ctx);
+			},
+			begin: async () => {
+				await held;
+				return { kind: "result", result: { type: "created" } };
+			},
 			append: async () => null,
 			finish: async () => ({ type: "created" }),
 			abort: async () => null,
@@ -275,6 +295,58 @@ describe("the session's uploads", () => {
 		});
 	});
 
+	it("keep the worker busy while an upload is in flight", async () => {
+		await withWorkerFacet(async (t) => {
+			const busy = await t.host.registry(WorkerBusy, context);
+			const gate = Promise.withResolvers<void>();
+			held = gate.promise;
+			try {
+				await t.root(async (ctx) => (await ctx.get(Switch, {})).setTarget("t1", ctx), context);
+				await setEnabled(t, true);
+				await commit(t, 1);
+				await eventually(
+					() => busy.value,
+					(n) => n === 1,
+				);
+			} finally {
+				held = undefined;
+				gate.resolve();
+			}
+			await eventually(
+				() => busy.value,
+				(n) => n === 0,
+			);
+		});
+	});
+
+	it("keep the worker busy while the upload's last report is on its way to the server", async () => {
+		await withWorkerFacet(async (t) => {
+			const busy = await t.host.registry(WorkerBusy, context);
+			const gate = Promise.withResolvers<void>();
+			heldSynced = gate.promise;
+			try {
+				const arrived = syncedArrived;
+				await t.root(async (ctx) => (await ctx.get(Switch, {})).setTarget("t1", ctx), context);
+				await setEnabled(t, true);
+				await commit(t, 1);
+				// The upload ended (its `uploading` over); its `synced` report waits at the server: still busy.
+				await eventually(
+					() => syncedArrived,
+					(n) => n > arrived,
+				);
+				assert.equal(busy.value, 1);
+			} finally {
+				heldSynced = undefined;
+				gate.resolve();
+			}
+			await eventually(
+				() => busy.value,
+				(n) => n === 0,
+			);
+			assert.ok((await reports(t)).some(({ state }) => state.kind === "synced"));
+		});
+	});
+
 	it("pause when backup is turned off", async () => {
 		await withWorkerFacet(async (t) => {
 			await t.root(async (ctx) => (await ctx.get(Switch, {})).setTarget("t1", ctx), context);
@@ -301,8 +373,8 @@ describe("a paused session's outbox", () => {
 			);
 			await commit(t, 1);
 			await commit(t, 2);
-			// Paused 8 days ago: turning backup off checks, and drops both.
-			await writeFile(file, JSON.stringify({ since: Date.now() - 8 * 24 * 60 * 60 * 1000 }));
+			// Paused 31 days ago: turning backup off checks, and drops both.
+			await writeFile(file, JSON.stringify({ since: Date.now() - 31 * 24 * 60 * 60 * 1000 }));
 			await setEnabled(t, false);
 			await eventually(
 				() => store.outbox?.floor,
@@ -317,20 +389,27 @@ describe("a paused session's outbox", () => {
 		});
 	});
 
-	it("is dropped once 2,500 commits are pending, checked as the store commits", async () => {
+	it("is dropped by a commit once the pause passed 30 days", async () => {
 		await withWorkerFacet(async (t) => {
 			const { dir, store } = (await t.host.registry(WorkerRuntime, context)).value;
-			await setEnabled(t, true);
-			// Paused and recorded (its first check done): from here only the commits' checks can drop.
-			await eventually(
-				() => existsSync(join(dir, "backup", "paused.json")),
-				(written) => written,
-			);
-			for (let n = 0; n < 3_000; n++) await commit(t, n);
-			await eventually(
-				() => store.outbox?.floor,
-				(floor) => floor === store.lastSeq,
-			);
+			mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+			try {
+				await setEnabled(t, true);
+				// Paused (no target) and recorded: from here only the commits' checks can drop.
+				await eventually(
+					() => existsSync(join(dir, "backup", "paused.json")),
+					(written) => written,
+				);
+				await commit(t, 1);
+				mock.timers.tick(MAX_PAUSE_MS);
+				await commit(t, 2);
+				await eventually(
+					() => store.outbox?.floor,
+					(floor) => floor === store.lastSeq,
+				);
+			} finally {
+				mock.timers.reset();
+			}
 		});
 	});
 });

@@ -3,16 +3,16 @@
 // server and the wire passes no maker, grants or fixed things; the commit is refused (after `making`, whose `deleted`
 // then runs) when the parent went, when the kind's registration changed (removed, or its plugin reloaded) and by the
 // tree's rules (a leaf holds no workspaces, `madeIn`, one nearest-stacking thing per workspace: two racing makes make
-// one); a workspace kind's `making` answers `showsThings`, `showsPeople`, its view and `without`, written in the
-// commit, and starts no `made`; `agent: true` puts its named agent party in, which a maker's cleanup leaves; `without`
-// only subtracts default ticks. Fixed things (target §8): made in their workspace's own make commit, each kind's
-// `making` before it, `made` after it, every started part's `deleted` after a refused commit; an unregistered kind and
-// two of one kind refused with nothing written; a private make in one commit; the workspace kind's requirements.
+// one); a workspace kind's `making` answers `showsThings`, `showsPeople`, its view and `without`, written in the commit
+// (no `made` job without a `made` hook); `agent: true` puts its named agent party in, which a maker's cleanup leaves;
+// `without` only subtracts default ticks. Things a workspace is made with (target §8): made in its own make commit,
+// each kind's `making` before it, `made` after it, every started part's `deleted` after a refused commit; an
+// unregistered kind and two of one kind refused with nothing written; a starter thing (`fixed: false`) an ordinary
+// thing after it; a private make in one commit; the workspace kind's requirements.
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, type TestContext } from "node:test";
 import {
-	ChildrenList,
 	type Ctx,
 	BACKGROUND_CONTEXT as context,
 	contribute,
@@ -38,6 +38,7 @@ import { TreeWrites } from "../tree.ts";
 import { defineWorkspace, Plain, Workspace, type WorkspaceKindInfo } from "../workspace.ts";
 import { World } from "../world.ts";
 import {
+	Badge,
 	BOARD_PLUGIN,
 	Board,
 	boardFacetOf,
@@ -56,6 +57,7 @@ import {
 	TestLeaf,
 	TestRoom,
 	TestSession,
+	TestStudio,
 } from "./kinds.ts";
 import { type World as TestWorld, world } from "./world.ts";
 
@@ -155,11 +157,11 @@ describe("a make over the wire", () => {
 		const team = await plain(pi);
 		const ada = await person("Ada", team);
 		await holding(ada.principal, team, async (ref, ctx) => {
-			assert.deepEqual(ref.makes.value, []);
+			assert.deepEqual(ref.makes!.value, []);
 			assert.equal(ref.makeThing, undefined);
 			await make(team, ada.party, makeTick(Seeded));
 			await until(ref.state, () => ref.makeThing !== undefined, within("Make", ctx));
-			assert.deepEqual(ref.makes.value, [Seeded.name]);
+			assert.deepEqual(ref.makes!.value, [Seeded.name]);
 			const { thing } = await ref.makeThing!({ kind: Seeded.name, name: "Seed", input: { text: "a" } }, ctx);
 			const [row] = (await store.things.one.page({ thing }, 1, context)).items;
 			assert.deepEqual(row?.madeBy, { kind: "person", person: ada.party.kind === "person" ? ada.party.person : "" });
@@ -569,7 +571,7 @@ describe("a workspace kind's make", () => {
 				{ kind: "person", person: ada },
 			],
 		);
-		// A workspace kind has no `made`: its make stores no input and starts no job after the commit.
+		// A workspace kind without a `made` hook starts no job after the commit, and its make stores no input.
 		assert.equal(committed.mock.callCount(), 0);
 		assert.deepEqual(store.madePending.value, []);
 		// The maker is put in as its own source; the session's agent with the member's plugin as its source, so nothing
@@ -638,7 +640,7 @@ describe("the jobs of a make", () => {
 	});
 });
 
-describe("fixed things", () => {
+describe("things a workspace is made with", () => {
 	/** A world with the fixed things' fixtures, `FIXED` reset; answers a person, Ada, as a source. */
 	async function fixedWorld(): Promise<Source> {
 		await reopen([FIXED_FACET]);
@@ -700,15 +702,15 @@ describe("fixed things", () => {
 	it("refuses an unregistered kind, two of one kind and an input its kind refuses: nothing written, the room's `deleted` run", async () => {
 		const ada = await fixedWorld();
 		const refused = [
-			[{ kind: { of: "thing", name: "test.nowhere" }, name: "x", input: {} }],
+			[{ kind: { of: "thing", name: "test.nowhere" }, name: "x", input: {}, fixed: true }],
 			[
-				{ kind: Fixture, name: "a", input: {} },
-				{ kind: Fixture, name: "b", input: {} },
+				{ kind: Fixture, name: "a", input: {}, fixed: true },
+				{ kind: Fixture, name: "b", input: {}, fixed: false },
 			],
-			[{ kind: Fixture, name: "a", input: { text: 1 } }],
+			[{ kind: Fixture, name: "a", input: { text: 1 }, fixed: true }],
 		] as const;
-		for (const fixed of refused) {
-			FIXED.fixed = fixed;
+		for (const things of refused) {
+			FIXED.things = things;
 			assert.equal(await refusal(room(pi, ada)), "invalid");
 		}
 		assert.deepEqual(
@@ -746,7 +748,7 @@ describe("fixed things", () => {
 	it("a fixed thing's kind's plugin reloaded during its `making` refuses the make; nothing is retried", async () => {
 		const ada = await fixedWorld();
 		// The fixed thing's kind of another plugin than the room's: only its registration changes.
-		FIXED.fixed = [{ kind: Seeded, name: "Seed", input: {} }];
+		FIXED.things = [{ kind: Seeded, name: "Seed", input: {}, fixed: true }];
 		const before = hooks!.value.get(Seeded.name)?.value;
 		const gate = Promise.withResolvers<void>();
 		MADE.gate = gate.promise;
@@ -770,9 +772,9 @@ describe("fixed things", () => {
 	it("a make keeps the registrations of both fixed kinds checked before the first hook", async () => {
 		const ada = await fixedWorld();
 		// Two fixed kinds; the second's plugin reloads (same code, same schema) while the first's `making` waits.
-		FIXED.fixed = [
-			{ kind: Fixture, name: "First", input: {} },
-			{ kind: Seeded, name: "Second", input: {} },
+		FIXED.things = [
+			{ kind: Fixture, name: "First", input: {}, fixed: true },
+			{ kind: Seeded, name: "Second", input: {}, fixed: true },
 		];
 		const before = hooks!.value.get(Seeded.name)?.value;
 		const gate = Promise.withResolvers<void>();
@@ -833,6 +835,69 @@ describe("fixed things", () => {
 		assert.deepEqual(FIXED.making, []);
 	});
 
+	it("a starter thing (`fixed: false`) is made in the workspace's commit, then an ordinary thing: moved, linked, unlinked", async () => {
+		const ada = await fixedWorld();
+		const team = await plain(pi);
+		const studio = await store.makeWorkspace(
+			{ kind: TestStudio.name, name: "Studio", workspace: team, input: {}, by: ada },
+			context,
+		);
+		const row = thingsOf(Badge.name)[0];
+		const starter = String(row?.thing);
+		assert.deepEqual([row?.name, row?.fixed, JSON.parse(String(row?.madeBy))], ["Starter", 0, ada]);
+		/** Where the starter is linked, on disk. */
+		const linkedIn = () =>
+			w
+				.rows("links")
+				.filter((link) => link.thing === starter)
+				.map((link) => String(link.workspace))
+				.sort();
+		assert.deepEqual(linkedIn(), [studio]);
+		// No fixed refusal: it moves up to Team, is linked into the studio again, and its Team link goes.
+		await store.move({ workspace: team, from: studio, thing: starter }, context);
+		assert.deepEqual(linkedIn(), [team]);
+		await store.link({ workspace: studio, thing: starter }, context);
+		assert.deepEqual(linkedIn(), [studio, team].sort());
+		assert.deepEqual(await store.unlink({ workspace: team, thing: starter }, context), { kind: "removed" });
+		assert.deepEqual(linkedIn(), [studio]);
+	});
+
+	// Astra, ERNDL-1408 round 1.
+	it("a fixed and a starter thing keep their own default ticks and link rules; the removal keeps a starter linked elsewhere", async () => {
+		const ann = await fixedWorld();
+		FIXED.things = [
+			{ kind: Badge, name: "Fixed", input: {}, fixed: true },
+			{ kind: Fixture, name: "Starter", input: { text: "part" }, without: { everyone: "all" }, fixed: false },
+		];
+		const made = await room(pi, ann);
+		const starter = String(thingsOf(Fixture.name)[0]?.thing);
+		const fixed = String(thingsOf(Badge.name)[0]?.thing);
+		/** `thing`'s tick rows on disk, as `<party kind> <tick>`. */
+		const ticks = (thing: string) =>
+			w
+				.rows("ticks")
+				.filter((tick) => tick.thing === thing)
+				.map((tick) => `${JSON.parse(String(tick.party)).kind} ${tick.tick}`)
+				.sort();
+		assert.deepEqual(ticks(starter), ["agents use", "person use"]);
+		assert.deepEqual(ticks(fixed), ["everyone use", "person use"]);
+		await store.link({ workspace: pi, thing: starter }, context);
+		assert.equal(await refusal(store.link({ workspace: pi, thing: fixed }, context)), "invalid fixedHereOnly");
+		await store.removeWorkspace({ workspace: made }, context);
+		await eventually(
+			() => w.runs("things.remove"),
+			(n) => n === 0,
+		);
+		assert.deepEqual(thingsOf(Badge.name), []);
+		assert.deepEqual(
+			w
+				.rows("links")
+				.filter((link) => link.thing === starter)
+				.map((link) => link.workspace),
+			[pi],
+		);
+	});
+
 	it("only a workspace kind's `making` names them: the wire's makes take no `fixed`", async () => {
 		const team = await plain(pi);
 		const ada = await person("Ada", team);
@@ -868,10 +933,10 @@ describe("fixed things", () => {
 		let fixture = "";
 		await w.host.root(
 			async (ctx) => {
-				const list = await ctx.get(ChildrenList, { workspace: team, view: "screen", archived: false, kinds: "" });
+				const held = await ctx.get(Workspace, { workspace: team });
 				const seen: string[][] = [];
-				(await list.list.watch(ctx)).start(async (call) => {
-					if (call.kind === "value") seen.push(call.value.rows.map(({ workspace }) => workspace));
+				(await held.children.watch(ctx)).start(async (call) => {
+					if (call.kind === "value") seen.push(call.value.rows.map(({ id }) => id));
 				});
 				secret = await room(team, ada, false, "Secret");
 				fixture = String(thingsOf(Fixture.name)[0]?.thing);
@@ -892,7 +957,7 @@ describe("fixed things", () => {
 				// A shared room made after it shows: every value Leo's list held, through both commits, lacks the secret
 				// one, and the shared one was seen.
 				const shared = await room(team, ada);
-				await until(list.list, (value) => value.rows.length === 1, within("the shared room", ctx));
+				await until(held.children, (value) => value.rows.length === 1, within("the shared room", ctx));
 				assert.ok(
 					seen.every((ids) => !ids.includes(secret)),
 					JSON.stringify(seen),

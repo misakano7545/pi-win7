@@ -122,7 +122,7 @@ export async function hooksWorld(
 	const page = await openPage(
 		{
 			plugins: ["test/plugins/hooks-probe", ...(options.plugins ?? [])],
-			leaveOut: ["chrome", ...(options.leaveOut ?? [])],
+			leaveOut: ["chrome", "home", ...(options.leaveOut ?? [])],
 			viewport: options.viewport ?? DESKTOP,
 			colorScheme: options.colorScheme,
 			as: (server, ctx) =>
@@ -208,10 +208,11 @@ export async function hooksWorld(
 }
 
 /**
- * What the page runs before its own scripts with `scheduleLongTimers`: `setTimeout` of 10 s and more keeps the timer in
- * `window.longTimers` (cleared by `clearTimeout`, run by `fireLongTimer(id)`), shorter ones run as ever.
+ * What the page runs before its own scripts with `scheduleLongTimers` (or a page test's own
+ * `Page.addScriptToEvaluateOnNewDocument`): `setTimeout` of 10 s and more keeps the timer in `window.longTimers`
+ * (cleared by `clearTimeout`, run by `fireLongTimer(id)`), shorter ones run as ever.
  */
-const LONG_TIMERS = `window.longTimers = [];
+export const LONG_TIMERS = `window.longTimers = [];
 const realSet = window.setTimeout.bind(window);
 const realClear = window.clearTimeout.bind(window);
 let nextTimer = 1e9;

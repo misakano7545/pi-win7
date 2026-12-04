@@ -68,7 +68,7 @@ const MAKE_KINDS: MakeKinds = [
 		name: TestArea.name,
 		makers: "anyone",
 		agents: true,
-		workspace: { leaf: false, madeIn: ["things.plain"], app: "test.app" },
+		workspace: { leaf: false, madeIn: ["things.plain"] },
 	},
 	{ name: TestSession.name, makers: "anyone", agents: true, workspace: { leaf: true } },
 ];
@@ -831,6 +831,50 @@ describe("what a change asks", () => {
 		view.stop();
 	});
 
+	it("a person renamed is a label: patched by key in each list and each Locate, none asked anew", async (t) => {
+		// ERNDL-1273 (moved from ERNDL-1247): names decide no access.
+		const { w, engine } = await worldWithEngine(context);
+		t.after(() => w.close(context));
+		const { store, ada, team, club } = await teamAndClub(w);
+		const leo = await store.createPerson({ name: "Leo", madeBy: BY }, context);
+		await store.putParty({ workspace: team, party: { kind: "person", person: leo }, source: BY }, context);
+		await store.putParty({ workspace: club, party: { kind: "agent", session: club }, source: BY }, context);
+		const asker = { kind: "person", person: ada } as const;
+		const told: string[] = [];
+		const observer = (name: string) => ({ advance: () => void told.push(name), end: () => {} });
+		const attached = [
+			await engine.attachList({ list: "people", workspace: team, asker }, observer("people")),
+			await engine.attachList({ list: "people", workspace: club, asker }, observer("club")),
+			await engine.attachList({ list: "picker", workspace: team, asker, purpose: "people" }, observer("picker")),
+			await engine.attachList(
+				{ list: "whoMay", workspace: team, thing: team, asker, persons: true, groups: true, agents: true },
+				observer("whoMay"),
+			),
+			await engine.attachValue(
+				{ of: "locate", workspace: team, asker, thing: "", person: leo, group: "", under: "" },
+				observer("locate"),
+			),
+		];
+		const [lists, patches] = [w.count("things.world.lists"), w.count("things.world.patches")];
+		await store.renamePerson({ person: leo, name: "Leonardo" }, context);
+		await settle();
+		// Each source showing Leo patched once (Club's list shows him not); none asked again, no agent re-rowed.
+		assert.deepEqual(told.sort(), ["locate", "people", "picker", "whoMay"]);
+		assert.deepEqual([w.count("things.world.lists") - lists, w.count("things.world.patches") - patches], [0, 4]);
+		// The same name tells nothing.
+		told.length = 0;
+		await store.renamePerson({ person: leo, name: "Leonardo" }, context);
+		await settle();
+		assert.deepEqual(told, []);
+		// A membership still decides presence: the people lists and the picker are asked again.
+		const kids = await store.makeGroup({ name: "Kids", managedBy: { kind: "people" }, outside: false }, context);
+		const asked = w.count("things.world.lists");
+		await store.addToGroup({ group: kids, person: leo, source: BY }, context);
+		await settle();
+		assert.ok(w.count("things.world.lists") - asked >= 1);
+		for (const each of attached) each?.detach();
+	});
+
 	it("a group view is asked only by the commits that touch where it looked or whom it names", async (t) => {
 		const w = await world(context);
 		t.after(() => w.close(context));
@@ -1019,7 +1063,7 @@ describe("the World's own mechanics, on its caches", () => {
 		for (let i = 0; i < 256; i++) held.push(await w.attach(`s${i}`, { kind: "person", person: `p${i}` }, told([])));
 		assert.equal(w.held().memos, 257);
 		for (const attached of held) attached?.detach();
-		assert.deepEqual(w.held(), { memos: 1, views: 0, watched: 0 });
+		assert.deepEqual(w.held(), { memos: 1, views: 0, watched: 0, paths: 0 });
 	});
 
 	it("a group put in where its caller is present tells their group view (a new line of the party's)", async (t) => {

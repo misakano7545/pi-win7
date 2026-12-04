@@ -426,7 +426,7 @@ const BenchSession = defineWorkspace("bench.session", {
 });
 
 /**
- * The same shape, its `making` naming no fixed thing: both sides pay the workspace's `making` and its job, so what the
+ * The same shape, its `making` naming no thing: both sides pay the workspace's `making` and its job, so what the
  * fixed board adds to the commit is the difference.
  */
 const BenchBareSession = defineWorkspace("bench.bare-session", {
@@ -446,9 +446,9 @@ const BenchArea = defineWorkspace("bench.area", {
 /** The session kinds' server side: a session's `making` names its fixed board; the bare one's names none. */
 const sessionFacet = defineFacet((host) => {
 	workspaceServer(host, BenchSession, {
-		making: async () => ({ fixed: [{ kind: Board, name: "seed", input: {} }] }),
+		making: async () => ({ things: [{ kind: Board, name: "seed", input: {}, fixed: true }] }),
 	});
-	workspaceServer(host, BenchBareSession, { making: async () => ({ fixed: [] }) });
+	workspaceServer(host, BenchBareSession, { making: async () => ({ things: [] }) });
 });
 
 /** The further workspace kind's plugin (`installed: false`: as after its removal). */
@@ -605,14 +605,13 @@ async function clientOf(server: Host<P4Principal>, principal: P4Principal): Prom
 	return client;
 }
 
-/** How many parties p4's picker (`PickerList`) offers `person` in `workspace`: held from a client, read to its end. */
+/** How many parties p4's picker (`PickerList`) offers `person` in `workspace`: held from a client, whole. */
 async function pickerOffered(server: Host<P4Principal>, workspace: string, person: string): Promise<number> {
 	const client = await clientOf(server, { kind: "person", id: person, name: person });
-	const ref = client.hold(PickerList, { workspace, view: "bench", purpose: "people" }, context);
+	const ref = client.hold(PickerList, { workspace, purpose: "people" }, context);
 	const watch = await ref.list.watch(context);
 	watch.start(async () => {});
 	await until(ref.list, (list) => list !== undefined, context);
-	while (ref.list.value.moreAfter) await ref.more(context);
 	const offered = ref.list.value.rows.length;
 	await watch.stop();
 	ref.release();
@@ -940,7 +939,9 @@ async function bigGroup(side: BenchSide): Promise<Samples> {
 	const watch = await ref.members.watch(context);
 	watch.start(async () => {});
 	await until(ref.members, (members) => members !== undefined && members.rows.length > 0, context);
-	while (ref.members.value.moreAfter) await ref.more(context);
+	// p4's members come whole; p3's come a page at a time (`more`).
+	const paged = ref as never as { readonly more?: (ctx: typeof context) => Promise<null> };
+	while (ref.members.value.moreAfter && paged.more !== undefined) await paged.more(context);
 	const times: number[] = [];
 	for (let i = 0; i < 10; i++) {
 		const person = await side.person(`late ${i}`, BY);
@@ -1067,9 +1068,9 @@ async function implementingHolds(
  * with its fixed board and one without fixed things, each to its commit; a team with 400 sessions below archived and
  * restored, to the commit and to the last of 100 session workers' `Workspace` holds denied (archived: no workspace of
  * anyone's) or let in again (restored), with the objects built meanwhile (the holders' again at each restore);
- * `Things.archivedOf` over the 2,000 sessions, cold and warm; the own answer (with `info.app`'s walk up) per call at
- * each depth; a workspace kind installed and removed with those 100 holders offered it: to the last holder's `makes`,
- * the views asked and the objects built.
+ * `Things.archivedOf` over the 2,000 sessions, cold and warm; the own answer per call at each depth; a workspace kind
+ * installed and removed with those 100 holders offered it: to the last holder's `makes`, the views asked and the objects
+ * built.
  */
 async function workspaceRows(
 	side: BenchSide,
@@ -1144,7 +1145,7 @@ async function workspaceRows(
 		warm.push(performance.now() - w0);
 	}
 	things.release();
-	// The own answer at each depth (Org 1 to a session 4), warm: `info.app` walks up the loaded path.
+	// The own answer at each depth (Org 1 to a session 4), warm: the access walk up the loaded path.
 	const perDepth: Samples = {};
 	for (const [depth, workspace] of [org, team, project, sessions[0]!.id].entries()) {
 		await store.answerOf({ workspace, thing: workspace, caller: "server" }, context);
@@ -1172,7 +1173,8 @@ async function workspaceRows(
 		const t0 = performance.now();
 		await area(installed);
 		for (const space of spaces) {
-			await until(space.makes, (makes) => mayMake(makes, BenchArea) === installed, context);
+			// Held by a person present there: `present` gives `makes`.
+			await until(space.makes!, (makes) => mayMake(makes, BenchArea) === installed, context);
 		}
 		flips.push(performance.now() - t0);
 	}

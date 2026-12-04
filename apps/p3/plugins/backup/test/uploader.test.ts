@@ -10,9 +10,14 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, PluginError } from "@earendil-works/p3/v1";
 import { FileSystemSyncRemote, NodeExecutionEnv } from "@earendil-works/p3/v1/server";
-import type { SessionSyncUploader } from "@earendil-works/p3/v1/worker";
+import {
+	FileSyncStateStore,
+	FlushScheduler,
+	type SessionSyncUploader,
+	uploadSession,
+} from "@earendil-works/p3/v1/worker";
 import { eventually } from "../../../test/until.ts";
-import { type BackupStatus, INVALID_TARGET, NO_TARGET } from "../contract.ts";
+import { type BackupStatus, INVALID_TARGET, NO_TARGET, SESSION_GONE } from "../contract.ts";
 import { BackupUploader } from "../uploader.ts";
 import { storeWithWriter } from "./store-with-writer.ts";
 
@@ -63,6 +68,7 @@ async function withStore(test: (world: World) => Promise<void>): Promise<void> {
 			reports,
 			uploader: (remote) => {
 				const made = new BackupUploader({
+					sync: { uploadSession, FlushScheduler, FileSyncStateStore },
 					store,
 					session: "s1",
 					device: "dev-a",
@@ -158,6 +164,26 @@ describe("a store's uploads", () => {
 		});
 	});
 
+	it("stop quietly for a deleted session: nothing reported, nothing tried again", async () => {
+		await withStore(async (world) => {
+			await world.commit(1);
+			const gone = failing(new PluginError(SESSION_GONE, "the session is deleted"));
+			const uploader = world.uploader(gone.remote);
+			await eventually(
+				() => gone.calls(),
+				(n) => n >= 1,
+			);
+			await world.commit(2);
+			uploader.committed(true);
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			assert.equal(gone.calls(), 1);
+			assert.deepEqual(
+				world.reports.filter(({ state }) => state.kind !== "uploading"),
+				[],
+			);
+		});
+	});
+
 	it("start over from the whole store when the target was emptied", async () => {
 		await withStore(async (world) => {
 			await world.commit(1);
@@ -248,6 +274,7 @@ async function anotherDevice(world: World) {
 		upload: async (): Promise<BackupStatus> => {
 			reports = [];
 			const uploader = new BackupUploader({
+				sync: { uploadSession, FlushScheduler, FileSyncStateStore },
 				store: opened.store,
 				session: "s1",
 				device: "dev-b",

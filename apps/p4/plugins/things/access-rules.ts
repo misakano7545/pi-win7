@@ -31,12 +31,25 @@ import {
 	ownHere,
 	type PersonEntries,
 	personCounts,
+	seesPeople,
 	type ThingHere,
 	type TickEntry,
 	type WorkspaceAccess,
 	type WorkspaceEntries,
 } from "./rules.ts";
-import type { AppInfo } from "./workspace.ts";
+
+/** What a caller may do with a group (`AccessRules.groupAccess`): change its members, see them, or nothing. */
+export type GroupAccess = "change" | "see" | "none";
+
+/**
+ * Where `AccessRules.groupAccess` finds a caller meeting the group: at `meetings` (`Group`'s view, noting in `looked`
+ * where its answer can change), or `met` (the caller has found the group present where they see people: `Locate`'s
+ * route, its `Here`), with whom the caller counts as at each workspace counted so far in that `Locate` (`counts`, its
+ * own workspace's from `Here`).
+ */
+export type GroupMeeting =
+	| { readonly kind: "meetings"; readonly meetings: ReadonlySet<string>; readonly looked: Set<string> }
+	| { readonly kind: "met"; readonly counts: Map<string, Counted> };
 
 /**
  * What a check inside a write's commit asks (`tx.check`, through the access rules over the step's reads): the answer
@@ -192,6 +205,17 @@ export class AccessRules implements Asks {
 	}
 
 	/**
+	 * Whether `who`, whose party `party` has a member row at `workspace` (the caller knows it: it read that row), is
+	 * present there: rule 4 (`#countsAt`) over that party alone and, for a person, their own key first. O(1) keyed
+	 * reads, never a search of the other parties: what the paths to presence read per member row.
+	 */
+	presentThroughMember(workspace: string, who: Who, party: string): boolean {
+		if (who.everything) return true;
+		const person = who.asker.kind === "person";
+		return this.#countsAt(workspace, person, person ? [who.personKey!, party] : [party]);
+	}
+
+	/**
 	 * Where the picker offers `who` parties from (target §10): their parties' places (member rows) where they see
 	 * people, in path order, and the topmost of them. Keyed reads of their member rows and lines.
 	 */
@@ -281,9 +305,11 @@ export class AccessRules implements Asks {
 
 	/**
 	 * The manager check (target §10): for a workspace-managed group, Manage people at the managing workspace itself;
-	 * for one `people` manage, an owner; for a share's, a provider's or a plugin's, nobody here. Notes where it looked.
+	 * for one `people` manage, an owner; for a share's, a provider's or a plugin's, nobody here. Notes where it looked;
+	 * with `counts`, reads whom `who` counts as at a workspace from it, adding what it counts (a caller judging several
+	 * groups counts each workspace once).
 	 */
-	manages(managedBy: ManagedBy, who: Who, looked: Set<string>): boolean {
+	manages(managedBy: ManagedBy, who: Who, looked: Set<string>, counts?: Map<string, Counted>): boolean {
 		switch (managedBy.kind) {
 			case "workspace": {
 				const { workspace } = managedBy;
@@ -291,7 +317,8 @@ export class AccessRules implements Asks {
 				const access = this.accessOf(workspace);
 				if (access.own === undefined) return false;
 				const line = this.reads.workspaces.get({ workspace })!;
-				const counted = who.everything ? NOBODY : this.counted(access, who);
+				const counted = who.everything ? NOBODY : (counts?.get(workspace) ?? this.counted(access, who));
+				counts?.set(workspace, counted);
 				// The ticks alone, keyed: a check at each workspace of a path stays O(depth) (no walk above it).
 				const guests = this.#s.catalog().workspaceKind(line.kind)?.guests ?? NO_GUESTS;
 				return this.#ownTicks(access.own, line, who, counted, guests)?.ticks.includes("managePeople") === true;
@@ -301,6 +328,42 @@ export class AccessRules implements Asks {
 			default:
 				return false;
 		}
+	}
+
+	/**
+	 * What `who` may do with group `group` (target §10), the one judgement `Group`'s admission and `Locate`'s route
+	 * through a group share, for every principal: the server and its manager `change`; an agent that doesn't manage it
+	 * (it has no person's entries) `none`; a person who is an owner, a member, or one it is present for where they meet
+	 * and who sees people there `see` (a guest sees no group's members), else `none`. Where they meet is `meeting`'s:
+	 * `Group`'s view looks at its meetings (where their lines and the group's meet) and notes in `looked` where its
+	 * answer can change (the meeting that gave `see`, else every one); `Locate` has met them already (`met`: the group
+	 * present where the caller sees people): a person then sees the members with no scan of their groups, and the
+	 * manager check reads the counts `met` carries (each workspace counted once per `Locate`). `none` for a group that
+	 * doesn't exist.
+	 */
+	groupAccess(group: string, who: Who, meeting: GroupMeeting): GroupAccess {
+		const managedBy = this.reads.groups.get({ group })?.managedBy;
+		if (managedBy === undefined) return "none";
+		if (who.asker.kind === "server") return "change";
+		// `met` keeps no notes (the manager check's go to a set of its own: a shared one would grow), and counts each
+		// workspace once per `Locate` through the counts it carries.
+		const [looked, counts] =
+			meeting.kind === "met" ? [new Set<string>(), meeting.counts] : [meeting.looked, undefined];
+		if (this.manages(managedBy, who, looked, counts)) return "change";
+		const entries = who.entries;
+		if (entries === undefined) return "none";
+		if (meeting.kind === "met") return "see";
+		const target = partyKey({ kind: "group", group });
+		if (entries.owner || entries.groups.some(({ party }) => party === target)) return "see";
+		for (const at of meeting.meetings) {
+			const access = this.accessOf(at);
+			if (access.present.has(target) && seesPeople(this.counted(access, who))) {
+				meeting.looked.add(at);
+				return "see";
+			}
+		}
+		for (const at of meeting.meetings) meeting.looked.add(at);
+		return "none";
 	}
 
 	/** Who `asker` is for one question: a person's entries read once; an owner and the server get everything. */
@@ -368,7 +431,7 @@ export class AccessRules implements Asks {
 	 * The answer `who` gets on workspace `workspace`'s own thing (its `access`'s), `counted` there: an owner's and the
 	 * server's every workspace tick (less the owner's withheld ones but Manage ticks), anyone else's as their parties
 	 * give it, present or not let in; with the workspaces above it they are present in (item 96), what they may make
-	 * there (reused from `memo` while its basis stands), and the app it inherits.
+	 * there (reused from `memo` while its basis stands).
 	 */
 	ownAnswer(
 		workspace: string,
@@ -391,20 +454,16 @@ export class AccessRules implements Asks {
 				)
 			: this.#makes(own, who, counted, line.kind, catalog, guests, memo);
 		const above: string[] = [];
-		const path: PathStep[] = [{ id: workspace, kind: line.kind, present: true }];
 		for (let at = line.parent; at !== ""; ) {
-			const up = this.reads.workspaces.get({ workspace: at })!;
-			const present = who.everything || this.counted(this.accessOf(at), who).parties.length > 0;
-			if (present) above.push(at);
-			path.push({ id: at, kind: up.kind, present });
-			at = up.parent;
+			if (who.everything || this.counted(this.accessOf(at), who).parties.length > 0) above.push(at);
+			at = this.reads.workspaces.get({ workspace: at })!.parent;
 		}
-		return { ...answer, above, makes, app: appOf(path, catalog) };
+		return { ...answer, above, makes };
 	}
 
 	/**
 	 * The ticks `who` (counted as `counted`) holds on a workspace's own thing `own` (its line `line`), with nothing
-	 * around them (no workspaces above, no makes, no app): an owner's and the server's every workspace tick but
+	 * around them (no workspaces above, no makes): an owner's and the server's every workspace tick but
 	 * their withheld ones (Manage ticks always), anyone else's as their parties give them (`guests` the workspace
 	 * kind's guests defaults), the Agents party's with what they give.
 	 */
@@ -523,34 +582,6 @@ export function stepAccess(
 		return access;
 	};
 	return accessOf;
-}
-
-/** One workspace on the way up from a workspace's own answer: its id, workspace kind, whether the caller is present. */
-type PathStep = { readonly id: string; readonly kind: string; readonly present: boolean };
-
-/**
- * The app a workspace inherits (target §8), from `path`, the workspace then each ancestor up to the root: the nearest
- * whose workspace kind declares an app view (itself included), the highest from there down the caller is present in,
- * the workspace kinds strictly between; `null` for none.
- */
-function appOf(path: readonly PathStep[], catalog: MakeCatalog): AppInfo | null {
-	for (let at = 0; at < path.length; at++) {
-		const step = path[at]!;
-		const view = catalog.workspaceKind(step.kind)?.app;
-		if (view === undefined) continue;
-		// The workspace itself is present (its answer exists), so one is found.
-		let highest = 0;
-		for (let i = at; i >= 0; i--) {
-			if (path[i]!.present) {
-				highest = i;
-				break;
-			}
-		}
-		const between: string[] = [];
-		for (let i = at - 1; i > 0; i--) between.push(path[i]!.kind);
-		return { view, kind: step.kind, workspace: step.id, highest: path[highest]!.id, between };
-	}
-	return null;
 }
 
 /**

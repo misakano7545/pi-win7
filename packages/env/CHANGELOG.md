@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `pi-env agent` reaches Radius with the hybrid post-quantum key exchange X25519MLKEM768 (rustls with aws-lc-rs), so recorded traffic stays safe if X25519 or P-256 is broken; a gateway without it falls back to a classical key exchange.
+
+## [1.8.0] - 2026-12-03
+
 ### Added
 
 - `RemoteExecutionEnv.flushDir` and the daemon's `fsyncdir` operation (feature `fsyncdir`): a directory's list of names flushed to disk, Durable's new `FileSystem.flushDir`. A daemon released before it reports `not_supported` ([#12683](https://github.com/earendil-works/pi/issues/12683)).

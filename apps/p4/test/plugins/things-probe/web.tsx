@@ -1,42 +1,68 @@
 // The things components' probe page (`plugins/things/test/*-view tests`): the page's one slot showing one component as
 // written, chosen by the address's `?probe=` (`settings`, `settings-thing`, `what`, `who`, `add`, `add-and-open` (its
 // `onAdded` navigating to the thing made), `manage-what`, `manage-share`, `two-dialogs` (What is here's Manage and Add,
-// each behind its own button), `who-may-cards` (Who may of `t` with `layout="cards"`, in a slot 300 px wide), `from`,
-// `button`) on workspace `w` (thing `t`, `of=notes` where it narrows); a dialog's close and add are shown
-// (`[data-closed]`, `[data-added]`). Test code: plain elements around the components.
+// each behind its own button), `who-may-cards` (Who may of `t` with `layout="cards"`, in a slot 300 px wide), `from`
+// (of `?from=`, a workspace's id, none for here), `button`, `person` and `group` (the person or group views of `p` or
+// `g` hosted, by the view order as a host's tab shows them; `openTarget` from inside shows that target there instead,
+// as a host's tabs do), `person-details` (of `p`)) on workspace `w` (thing `t`, `of=notes` where it narrows); a
+// dialog's close and add are shown (`[data-closed]`, `[data-added]`); `window.titleReads` counts the host's reads of
+// the plugins' titles registry (one per subscriber: what a list of people reads it with). Test code: plain elements
+// around the components.
 
-import { defineFacet, NotesKind, type Origin } from "@earendil-works/p4/v1";
+import { defineFacet, NotesKind } from "@earendil-works/p4/v1";
 import {
 	AddThing,
 	FromLabel,
+	HostedView,
 	ManageDialog,
 	navigate,
 	PageRoot,
+	PersonDetails,
 	Settings,
 	SettingsButton,
 	ShareAndTicks,
+	type Target,
+	useHost,
 	useRoute,
+	ViewHostProvider,
 	WhatIsHere,
 	WhoIsHere,
 } from "@earendil-works/p4/v1/web";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 export default defineFacet((_host, self) => {
 	self.contribute(PageRoot, ThingsProbe);
 });
 
+/** The page's window with the probe's counter of reads of the plugins' titles. */
+type Counted = Window & { titleReads?: number };
+
 /** The component the address names. */
 function ThingsProbe() {
 	const route = useRoute();
+	countTitleReads(useHost());
 	const query = new URLSearchParams(location.search);
 	const w = query.get("w") ?? "";
 	const t = query.get("t") ?? "";
 	const of = query.get("of") === "notes" ? NotesKind : undefined;
+	const party = { p: query.get("p") ?? "", g: query.get("g") ?? "" };
 	return (
 		<main data-things-probe={route.kind}>
-			<Probe of={of} probe={query.get("probe") ?? ""} t={t} w={w} origin={query.get("origin") ?? ""} />
+			<Probe of={of} party={party} probe={query.get("probe") ?? ""} t={t} w={w} from={query.get("from")} />
 		</main>
 	);
+}
+
+/** Counts on `window.titleReads` each read of the plugins' titles registry from `host` (wrapped once per page). */
+function countTitleReads(host: ReturnType<typeof useHost>): void {
+	const counted = window as Counted;
+	if (counted.titleReads !== undefined) return;
+	counted.titleReads = 0;
+	const read = host.registry.bind(host);
+	host.registry = ((registry, ctx) => {
+		if (registry.name === "things.plugin-titles") counted.titleReads = (counted.titleReads ?? 0) + 1;
+		return read(registry, ctx);
+	}) as typeof host.registry;
 }
 
 /** One component. */
@@ -45,13 +71,15 @@ function Probe({
 	w,
 	t,
 	of,
-	origin,
+	from,
+	party,
 }: {
 	readonly probe: string;
 	readonly w: string;
 	readonly t: string;
+	readonly party: { readonly p: string; readonly g: string };
 	readonly of: typeof NotesKind | undefined;
-	readonly origin: string;
+	readonly from: string | null;
 }) {
 	switch (probe) {
 		case "settings":
@@ -107,12 +135,32 @@ function Probe({
 				</div>
 			);
 		case "from":
-			return <FromLabel origin={JSON.parse(origin) as Origin} />;
+			return <FromLabel from={from} />;
 		case "button":
 			return <SettingsButton workspace={w} />;
+		case "person":
+			return <Tab target={{ kind: "person", workspace: w, person: party.p }} />;
+		case "group":
+			return <Tab target={{ kind: "group", workspace: w, group: party.g }} />;
+		case "person-details":
+			return <PersonDetails person={party.p} />;
 		default:
 			return null;
 	}
+}
+
+/** A person's or group's view hosted as a host's tab: a target opened inside replaces it (`[data-tab]`: its kind). */
+function Tab({ target }: { readonly target: Target }) {
+	const [shown, setShown] = useState<Target>(target);
+	const host = useMemo(() => ({ openTarget: (next: Target) => setShown(next) }), []);
+	const view = shown.kind === "person" ? "things.person" : shown.kind === "group" ? "things.group" : "";
+	return (
+		<ViewHostProvider value={host}>
+			<div data-tab={shown.kind}>
+				<HostedView onPiece={() => {}} piece={[]} target={shown} view={view} />
+			</div>
+		</ViewHostProvider>
+	);
 }
 
 /**

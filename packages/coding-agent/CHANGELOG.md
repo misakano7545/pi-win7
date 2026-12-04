@@ -2,12 +2,15 @@
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-03
+
 ### New Features
 
 - **[MCP 2026-07-28](docs/mcp.md#protocol-versions):** Pi speaks the stateless MCP revision with servers that reject `initialize`, or with any server when `"protocol": "2026-07-28"` is set.
 - **[mcp.json schema](docs/mcp.md#configure-servers):** Add `"$schema": "https://pi.dev/schemas/mcp.schema.json"` to `mcp.json` for editor validation and completion.
 - **[Unloaded llama.cpp models in `/model`](docs/llama-cpp.md):** When the router autoloads models, `/model` lists models from the Hugging Face cache and `--models-dir`, not only presets.
 - **[OpenRouter `/images` models](docs/codemode.md#generate-images):** Codemode image generation supports OpenRouter image models that are served only on `POST /images`.
+- **[`pi.appendUsage()`](docs/extensions.md#piappendusagerecord):** Extensions can record model usage that the session's messages do not carry, such as a subagent's; the footer's cost and session stats count it.
 
 ### Breaking Changes
 
@@ -19,14 +22,18 @@
 
 - Added `SessionManager.getCustomSessionDir()`, the custom session directory (`--session-dir`, `PI_CODING_AGENT_SESSION_DIR` or the `sessionDir` setting), or `undefined` for default storage
 - Added MCP `2026-07-28`, the stateless revision. Pi still starts every connection with `initialize`, so existing servers work as before. Servers that reject `initialize` are spoken to with `2026-07-28`, and their tool list changes are followed with `subscriptions/listen`; a stdio server that exits or refuses `server/discover` after rejecting `initialize` is started once more. `"protocol": "2026-07-28"` in `mcp.json` uses it with servers that speak both revisions. See [Protocol versions](docs/mcp.md#protocol-versions). Based on [#12479](https://github.com/earendil-works/pi/pull/12479) by [@dmmulroy](https://github.com/dmmulroy) ([#10416](https://github.com/earendil-works/pi/issues/10416))
+- Added `pi.appendUsage()` so extensions can record model usage that the session's messages do not carry, such as a subagent's; the footer's cost and session stats count it ([#12654](https://github.com/earendil-works/pi/issues/12654), based on [introspection-org/pi#2](https://github.com/introspection-org/pi/pull/2) by [@brightsparc](https://github.com/brightsparc))
 - Published a JSON schema for `mcp.json`: add `"$schema": "https://pi.dev/schemas/mcp.schema.json"` for editor validation and completion ([#12563](https://github.com/earendil-works/pi/issues/12563))
 - Added OpenRouter image models that are served only on `POST /images` to codemode image generation, through the new `openrouter-images` API
+- Added the decision models `jev-1.14`, `gemini-decision-1` and `gpt-6-luna-decision` from OpenCode Go (billed to the Go subscription) and OpenCode Zen for `models.classify()` in codemode and `ctx.modelRegistry.classify()` in extensions; Zen's `jev-1.13` and `jev-1.13-free` now also take images ([#12484](https://github.com/earendil-works/pi/issues/12484))
+- Added Baseten's decision models (bison-1, groundhog-1, elephant-1, mammoth-1, joey-1) for `models.classify()` in codemode and `ctx.modelRegistry.classify()` in extensions ([#12712](https://github.com/earendil-works/pi/issues/12712))
 
 ### Changed
 
 - `/model` now lists unloaded llama.cpp models from the Hugging Face cache and `--models-dir`, not only presets, when the router autoloads models; the router loads the selected model on the first request ([#12730](https://github.com/earendil-works/pi/pull/12730) by [@julien-c](https://github.com/julien-c))
 - Changed the `opencode` default model from the removed `kimi-k2.7-code` to `kimi-k3.1-pro`
 - Updated `cross-spawn` to 7.1.2 for GHSA-ghv9-86vm-4v8m (command injection when spawning batch files through `cmd.exe` on Windows). On Windows, an MCP `command` with embedded arguments (such as `"npx -y foo"`) is now quoted as one command and fails, as it already did on Linux; put the arguments in `args` ([#12729](https://github.com/earendil-works/pi/issues/12729))
+- Updated `minimatch` to 11.0.9 for GHSA-cf2h-pxjq-68xw, GHSA-hqmv-qgp3-jx75 and GHSA-c859-jr93-m5j4 (slow compiling of long wildcard patterns, and memory growth from the pattern cache). Glob patterns in model selection, package filters and `find` on Windows that would expand to more than 100,000 patterns now fail with an error instead of hanging
 
 ### Fixed
 
@@ -36,6 +43,7 @@
 - Fixed HTML export dropping the `$` from the session cost and altering the embedded highlight.js, because `$$` and `$&` in inserted files were expanded as replacement patterns ([#12608](https://github.com/earendil-works/pi/issues/12608), [#12609](https://github.com/earendil-works/pi/pull/12609) by [@acmerfight](https://github.com/acmerfight))
 - Fixed codemode `models.classify()` and `models.generateImages()` not passing the current session ID
 - Fixed prefilled fields (the `/model <term>` and `/login <provider>` search, session rename, `/tree` labels, and extension input dialogs with an initial value) opening with the cursor before the text, so `/model son` followed by typing `net` searched `netson` ([#12676](https://github.com/earendil-works/pi/issues/12676), [#12677](https://github.com/earendil-works/pi/pull/12677) by [@acmerfight](https://github.com/acmerfight))
+- Fixed undo in dialogs that clear or prefill their input, such as the `/login` steps and `/scoped-models` search, skipping the cleared or prefilled value and restoring older text, and the next kill or yank mixing with text from before the change
 - Fixed `/tree` branch summaries leaving out the selected user or custom message, which leaves the context and goes back to the editor, so the summary never said what the abandoned branch was asked to do. `session_before_tree` handlers now get that message in `preparation.entriesToSummarize`, and `preparation.commonAncestorId` is its parent ([#12576](https://github.com/earendil-works/pi/issues/12576), [#12577](https://github.com/earendil-works/pi/pull/12577) by [@acmerfight](https://github.com/acmerfight))
 - Fixed selecting a user or custom message that is the current leaf in `/tree` doing nothing; it now moves to the message's parent and puts its text in the editor, like any other user message
 - Fixed bash commands running only partly, with exit code 0, under Git Bash on Windows when longer than about 8 KB or made of newline-separated words without spaces ([#12340](https://github.com/earendil-works/pi/issues/12340))

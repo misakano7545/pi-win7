@@ -11,6 +11,7 @@
 // from `WorkerRuntime.codemode`). `defineTool` is the things layer's: Durable's, typed with `direct?` and `scope?`.
 
 import { type ChordStore, defineRegistry, type Host } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
 import type { P4Principal } from "../../app.ts";
 
@@ -58,8 +59,10 @@ export {
 	createRegistry,
 	defineDoc,
 	defineExtension,
+	defineSignal,
 	defineTask,
 	type EntryId,
+	type EntryRecord,
 	type Extension,
 	GenerationTask,
 	Harness,
@@ -115,12 +118,14 @@ export {
 	type InterfaceHarness,
 	InterfaceHarnessParts,
 	type InterfaceHeld,
+	interfaceSlot,
 	type KindPart,
 	makeAsAgent,
 	type ThingHarness,
 	ThingHarnessParts,
 	thingHarness,
 } from "../../../plugins/things/contract.worker.ts";
+export { admitByAgent } from "./admit-by-agent.ts";
 export { chord, withChordHost } from "./chord-scope.ts";
 export { loadProvider } from "./providers.ts";
 
@@ -150,6 +155,23 @@ export type WorkerRuntime = {
 	 * commits), and exits (a clean exit once both closed).
 	 */
 	close(): void;
+	/**
+	 * Ends the worker for good (the session's work ended), whoever sees that first: from the call on it is `ending` (it
+	 * takes no plugin reload or apply, and code that would start work reads the latch and starts none); the steps
+	 * registered with `atEnd` run under the worker's own context, which no plugin reload or object's end cancels (what
+	 * the end owes before the process goes: a store's join), and once each settled (a throw or a rejection reported) the
+	 * worker stops as `close` does. A second call does nothing.
+	 */
+	end(): void;
+	/**
+	 * Registers `step` for the worker's end (see `end`); the returned function takes back exactly this registration (its
+	 * owner closed what the step closes). A step registered once the worker is ending never runs: check `ending` first.
+	 * Register before acquiring what the step closes and take it back only once that close settled, so an end in
+	 * between always waits for it.
+	 */
+	atEnd(step: (context: Context) => Promise<void>): () => void;
+	/** Whether the worker is ending (`end` was called): it starts nothing new, and its next session runs on a new one. */
+	readonly ending: boolean;
 };
 
 /** The worker's process values (`WorkerRuntime`), served by the base. */

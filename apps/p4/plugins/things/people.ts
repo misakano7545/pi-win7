@@ -23,7 +23,14 @@ import {
 } from "@earendil-works/p4/v1";
 import type { Reads } from "./caches.ts";
 import { THINGS } from "./callers.ts";
-import { ManagedBy, managedByKey, type Source, Source as SourceSchema, sourceKey } from "./contract.ts";
+import {
+	ManagedBy,
+	managedByKey,
+	type Source,
+	Source as SourceSchema,
+	sourceKey,
+	takenByRemoveMember,
+} from "./contract.ts";
 
 /** A person's id and name, joined to their memberships' rows (a group's members, with names). */
 export const PersonColumns = defineColumns("things.person-columns", {
@@ -49,9 +56,9 @@ export const Persons = defineTable("things.persons", {
 	exposes: PersonColumns,
 });
 
-/** A group's id and whether it is outside, joined to its members' rows. */
+/** A group's id, name, manager's key and whether it is outside, joined to its members' rows. */
 export const GroupColumns = defineColumns("things.group-columns", {
-	columns: { group: str(), outside: bool() },
+	columns: { group: str(), name: str(), managedByKey: str(), outside: bool() },
 	key: ["group"],
 });
 
@@ -164,6 +171,14 @@ export class PeopleWrites {
 		return null;
 	}
 
+	/** Renames person `person` (target §10: their own rename, `Person.renamePerson`); refused for none. */
+	async renamePerson(tx: Tx, { person, name }: { person: string; name: string }): Promise<null> {
+		const row = await tx.get(this.#t.persons, { person });
+		if (row === undefined) throw invalid("args", `things: no person ${person}`);
+		tx.put(this.#t.persons, { ...row, name });
+		return null;
+	}
+
 	/** Makes a group managed by `managedBy`, outside or not (a share's guest group is outside); answers its id. */
 	async makeGroup(
 		tx: Tx,
@@ -185,9 +200,8 @@ export class PeopleWrites {
 	async removeMember(tx: Tx, { group, person }: { group: string; person: string }): Promise<null> {
 		const rows = query(GroupMembers).where((m) => and(eq(m.group, group), eq(m.person, person)));
 		for await (const row of tx.rows(this.#t.groupMembers, rows)) {
-			if (row.source.kind !== "provider" && row.source.kind !== "thing") {
+			if (takenByRemoveMember(row.source))
 				tx.delete(this.#t.groupMembers, { group, person, sourceKey: row.sourceKey });
-			}
 		}
 		return null;
 	}

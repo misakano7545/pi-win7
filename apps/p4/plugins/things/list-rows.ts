@@ -6,32 +6,32 @@
 // workspace, the caller's person, the kinds); the source diffs it into splices. A change that leaves access as it was
 // (a thing's name, view or link count; a party's label) re-rows only its key, through the row function the list's last
 // whole computation left (`Computed`: over the caller's access there as it read it, which no such change touches). The
-// people picker's rows are no such list: they are read when it is held or searched (`picker.ts`).
+// pickers' whole lists are computed in `picker.ts`.
 //
 // The rules a row follows: one visibility rule for every list (hidden rows only for a Hide holder, or for parties a
 // Manage people holder; guests see no other members; a thing the caller isn't let in on leaves the server only in the
-// management listing, bare), and the hidden-names rule for where a row comes from (a workspace's name only where the
-// caller is present) and for an agent's label (`labels.ts`).
+// management listing, bare); where a row comes from is the id of a workspace at or above the list's, on the caller's
+// own path (its name is theirs to see: target §8, "Inert ancestors"); an agent's name follows the hidden-names rule
+// (`labels.ts`). Rows come in no order: the World sorts them by their list's order (`lists.ts`).
 
 import type { Schema } from "@earendil-works/p4/v1";
-import { type AccessRules, partyKeysOf, type Who } from "./access-rules.ts";
+import type { AccessRules, GroupMeeting, Who } from "./access-rules.ts";
 import type { Caches, ThingLine } from "./caches.ts";
 import type { Asker } from "./callers.ts";
-import { itemKey, type ManagedBy, managedByKey, type Origin, partyKey, partyOf } from "./contract.ts";
-import { matches } from "./fold.ts";
+import { itemKey, partyKey, partyOf } from "./contract.ts";
 import { labelOf } from "./labels.ts";
 import {
-	type ChildRow,
 	type ManagedRow,
 	ManagedRowOrder,
 	type PartyRow,
 	PartyRowOrder,
-	type PickerRow,
+	PickerRowOrder,
 	type ThingListRow,
 	ThingRowOrder,
 } from "./lists.ts";
 import type { LocateSource } from "./located.ts";
 import type { Kinds } from "./lookup.ts";
+import { type PickerSource, pickerList } from "./picker.ts";
 import {
 	type Answer,
 	type Counted,
@@ -47,8 +47,16 @@ import { LineOrder } from "./who-may.ts";
 import { type WhoMaySource, whoMayList } from "./who-may-lines.ts";
 import type { Computed, RowsSpec } from "./world-rows.ts";
 
-/** What the rows are computed over: the access rules (the World's, with its memos), its caches, the kinds now. */
-export type ListReads = { readonly rules: AccessRules; readonly c: Caches; readonly kinds: () => Kinds };
+/**
+ * What the rows are computed over: the access rules (the World's, with its memos), its caches, the kinds now; and the
+ * count of the person and group lines a picker reads (`things.picker.reads`).
+ */
+export type ListReads = {
+	readonly rules: AccessRules;
+	readonly c: Caches;
+	readonly kinds: () => Kinds;
+	readonly pickerRead: () => void;
+};
 
 /** Which things a list shows: of a kind or an interface (`""`: any), from here, from above, or both (`""`). */
 export type ThingsFilter = { readonly of: string; readonly from: "" | "here" | "above" };
@@ -60,8 +68,6 @@ export type Here = {
 	readonly who: Who;
 	readonly counted: Counted;
 	readonly own: Answer;
-	/** The workspaces above it they are present in (`own.above`): where a row's origin is named. */
-	readonly named: ReadonlySet<string>;
 	/** How far above it each of its ancestors is (an answer's `depth`). */
 	readonly depths: ReadonlyMap<string, number>;
 };
@@ -74,7 +80,7 @@ export function hereOf(r: ListReads, workspace: string, asker: Asker): Here | un
 	const counted = who.everything ? NOBODY : r.rules.counted(access, who);
 	const own = r.rules.ownAnswer(workspace, access, who, counted);
 	if (own === undefined) return undefined;
-	return { workspace, access, who, counted, own, named: new Set(own.above), depths: r.rules.depths(workspace) };
+	return { workspace, access, who, counted, own, depths: r.rules.depths(workspace) };
 }
 
 /** A list nobody's rows are in: its caller isn't present in its workspace. */
@@ -139,26 +145,19 @@ export function managedRow(r: ListReads, here: Here, at: ThingAt): ManagedRow | 
 /**
  * The things `asker` may link into `workspace` (`LinkableList`): with Link here, the things coming down from a
  * workspace above where they have Link and are let in on the thing (not hidden on the way: available here), not fixed
- * there (target §8), whose folded name has each of `words` starting a word of it. A thing's row by key over the same
- * `here` and Link answers.
+ * there (target §8). A thing's row by key over the same `here` and Link answers.
  */
-export function linkableList(
-	r: ListReads,
-	workspace: string,
-	asker: Asker,
-	of: string,
-	words: readonly string[],
-): Computed<ThingListRow> {
+export function linkableList(r: ListReads, workspace: string, asker: Asker, of: string): Computed<ThingListRow> {
 	const here = hereOf(r, workspace, asker);
 	if (here === undefined || !here.own.ticks.includes("link")) return NOTHING;
 	// Link at each workspace things come down from, asked once per workspace.
 	const linkAt = new Map<string, boolean>();
 	const rows: ThingListRow[] = [];
 	for (const thing of here.access.things.keys()) {
-		const row = linkableRow(r, here, thing, of, words, linkAt);
+		const row = linkableRow(r, here, thing, of, linkAt);
 		if (row !== undefined) rows.push(row);
 	}
-	return { rows, rowOf: (thing) => linkableRow(r, here, thing, of, words, linkAt) };
+	return { rows, rowOf: (thing) => linkableRow(r, here, thing, of, linkAt) };
 }
 
 /**
@@ -170,7 +169,6 @@ function linkableRow(
 	here: Here,
 	thing: string,
 	of: string,
-	words: readonly string[],
 	linkAt: Map<string, boolean>,
 ): ThingListRow | undefined {
 	const given = here.access.things.get(thing);
@@ -184,7 +182,7 @@ function linkableRow(
 	if (!link || r.rules.answer(given.at, thing, asker) === undefined) return undefined;
 	const row = r.c.things.get({ thing });
 	// A fixed thing is linked in its workspace only: never offered to link anywhere else.
-	if (row === undefined || row.fixed || !matches(row.sort, words)) return undefined;
+	if (row === undefined || row.fixed) return undefined;
 	return thingRow(r, here, { row, at: given.at, hidden: false, answer: undefined }, true);
 }
 
@@ -277,17 +275,21 @@ function selects(kinds: Kinds, kind: string, of: string): boolean {
 	return of === "" || kind === of || kinds.interfaceOf(kind) === of;
 }
 
-/** A thing's row: its record's fields, where it comes from under the hidden-names rule, its kind's state now. */
+/**
+ * A thing's row: its record's fields, where it comes from (`null`: linked here) and that workspace's level, its kind's
+ * state now.
+ */
 function thingRow(r: ListReads, here: Here, { row, at, hidden }: ThingAt, letIn: boolean): ThingListRow {
 	const kinds = r.kinds();
 	return {
-		thing: row.thing,
+		id: row.thing,
 		kind: row.kind,
 		implements: kinds.interfaceOf(row.kind),
 		name: row.name,
-		sort: row.sort,
 		view: row.view === "" ? null : row.view,
-		from: originOf(r, here, at),
+		from: fromOf(here, at),
+		// Its depth on the path (`at` is at or above the caller's workspace): their workspace's own less how far above it.
+		level: here.depths.size - 1 - here.depths.get(at)!,
 		hidden,
 		available: kinds.versionOf(row.kind) > 0,
 		letIn,
@@ -295,15 +297,13 @@ function thingRow(r: ListReads, here: Here, { row, at, hidden }: ThingAt, letIn:
 	};
 }
 
-/** Where something put or linked at `at` comes from, seen from the caller's workspace (the hidden-names rule). */
-function originOf(r: ListReads, here: Here, at: string): Origin {
-	if (at === here.workspace) return HERE;
-	if (!here.who.everything && !here.named.has(at)) return ABOVE_UNNAMED;
-	return { kind: "above", workspace: at, name: r.c.workspaces.get({ workspace: at })?.name ?? "" };
+/**
+ * Where something put or linked at `at` comes from, seen from the caller's workspace: `null` for here, else `at`, a
+ * workspace above on the caller's own path (they are present or inert there: its name is theirs to see).
+ */
+function fromOf(here: Here, at: string): string | null {
+	return at === here.workspace ? null : at;
 }
-
-const HERE: Origin = { kind: "here" };
-const ABOVE_UNNAMED: Origin = { kind: "aboveUnnamed" };
 
 /**
  * The parties present in `workspace` (`PeopleList`): persons, groups and named agents put in there or coming down,
@@ -328,20 +328,21 @@ export function peopleList(r: ListReads, workspace: string, asker: Asker): Compu
 	return { rows, rowOf: people.rowOf };
 }
 
+/** The people rule of one caller's workspace (`peopleOf`): whether they see people there, and a party's row there. */
+export type PeopleHere = {
+	readonly sees: boolean;
+	/** The workspace above, for a Manage people holder there who sees people (their hidden rows' source). */
+	readonly above: WorkspaceAccess | undefined;
+	rowOf(key: string): PartyRow | undefined;
+};
+
 /**
  * The people rule of the caller's workspace (see `peopleList`): whether they see people there, what its workspace
  * above has for a Manage people holder who does (their hidden rows' source), and party `key`'s row there
  * (`undefined`: not shown to the caller): present and not hidden, hidden here for that holder, or a guest's own (they
  * count here through their Guests group, never by a member row of their own: their own row still shows).
  */
-export function peopleOf(
-	r: ListReads,
-	here: Here,
-): {
-	readonly sees: boolean;
-	readonly above: WorkspaceAccess | undefined;
-	rowOf(key: string): PartyRow | undefined;
-} {
+export function peopleOf(r: ListReads, here: Here): PeopleHere {
 	const sees = here.who.everything || seesPeople(here.counted);
 	const line = r.c.workspaces.get({ workspace: here.workspace })!;
 	const above =
@@ -361,20 +362,58 @@ export function peopleOf(
 	};
 }
 
-/** Party `key`'s row as seen from the caller's workspace (`undefined`: the party is gone). */
-function partyRow(r: ListReads, here: Here, key: string, hidden: boolean): PartyRow | undefined {
+/**
+ * Person `person`'s row through a group, for the caller of `people` (target §10, §14: `Locate`'s `through`): when they
+ * have no row of their own here (`people.rowOf` answered none) and are not switched off here, through the one of their
+ * groups whose row the caller sees here unhidden and whose members the caller may see (`AccessRules.groupAccess`, the
+ * judgement `Group`'s admission uses, met here: so a present agent that doesn't manage the group gets none), put in
+ * nearest (the lowest depth of its row's `from`), then by key; the person's `from` is that group's. One pass over the
+ * person's groups, each group's row read once by the people rule: O(groups × depth) at worst (each row's put-in walk).
+ * `undefined`: none, and at once for a caller who sees no people here (no group's row is theirs to see).
+ */
+export function memberThrough(
+	r: ListReads,
+	here: Here,
+	people: PeopleHere,
+	person: string,
+): { readonly row: PartyRow; readonly through: string } | undefined {
+	const key = partyKey({ kind: "person", person });
+	if (!people.sees || here.access.hidden.has(key)) return undefined;
+	const met: GroupMeeting = { kind: "met", counts: new Map([[here.workspace, here.counted]]) };
+	let best:
+		| { readonly id: string; readonly key: string; readonly depth: number; readonly from: string | null }
+		| undefined;
+	for (const { party } of r.rules.who({ kind: "person", person }).entries?.groups ?? []) {
+		const group = partyOf(party);
+		const row = group.kind === "group" ? people.rowOf(party) : undefined;
+		if (group.kind !== "group" || row === undefined || row.hidden) continue;
+		const depth = row.from === null ? 0 : here.depths.get(row.from)!;
+		// Code-point order, as the World orders keys.
+		if (best !== undefined && (depth > best.depth || (depth === best.depth && party > best.key))) continue;
+		// Met here: the group's row is the caller's to see here, so they see people here (counted here once: `Here`).
+		if (r.rules.groupAccess(group.group, here.who, met) === "none") continue;
+		best = { id: group.group, key: party, depth, from: row.from };
+	}
+	if (best === undefined) return undefined;
+	const row = partyRow(r, here, key, false, best.from ?? here.workspace);
+	return row === undefined ? undefined : { row, through: best.id };
+}
+
+/**
+ * Party `key`'s row as seen from the caller's workspace (`undefined`: the party is gone), put in at `at` (its own
+ * member row's workspace unless given: a person through a group, where the group was put in).
+ */
+function partyRow(
+	r: ListReads,
+	here: Here,
+	key: string,
+	hidden: boolean,
+	at = putIn(r, here.workspace, key),
+): PartyRow | undefined {
 	const party = partyOf(key);
 	const label = labelOf(r, party, here.who);
 	if (label === undefined) return undefined;
-	return {
-		party,
-		key,
-		label: label.label,
-		unnamed: label.unnamed,
-		sort: label.sort,
-		from: originOf(r, here, putIn(r, here.workspace, key)),
-		hidden,
-	};
+	return { id: key, party, name: label.label, unnamed: label.unnamed, from: fromOf(here, at), hidden };
 }
 
 /** Where party `key` is put in for `workspace`: the nearest workspace at or above it with its member row. */
@@ -385,55 +424,15 @@ function putIn(r: ListReads, workspace: string, key: string): string {
 	return workspace;
 }
 
-/**
- * The groups an invite from `workspace` may join, for `asker` (`PickerList`'s `inviteGroup`; target §10): those
- * managed by `workspace` or a workspace above it whose manager check they pass (Manage people at the managing
- * workspace itself, a keyed check at each: O(depth)), for an owner also those `people` manage; a share's, a
- * provider's or a plugin's never. Each whose name has every one of `words` starting a word of it.
- */
-export function inviteGroupRows(r: ListReads, workspace: string, asker: Asker, words: readonly string[]): PickerRow[] {
-	const who = r.rules.who(asker);
-	const managers: string[] = [];
-	for (let at = workspace; at !== ""; at = r.c.workspaces.get({ workspace: at })?.parent ?? "") {
-		const by: ManagedBy = { kind: "workspace", workspace: at };
-		if (r.rules.manages(by, who, new Set())) managers.push(managedByKey(by));
-	}
-	if (who.entries?.owner === true) managers.push(managedByKey({ kind: "people" }));
-	const rows: PickerRow[] = [];
-	for (const key of managers) {
-		for (const { group, name, sort } of r.c.groups.index("ofManager").get(key).values()) {
-			if (matches(sort, words)) rows.push(groupRow(group, name, sort));
-		}
-	}
-	return rows;
-}
-
-/** A group's picker row (ordered by name: `rank` 0). */
-export function groupRow(group: string, name: string, sort: string): PickerRow {
-	return {
-		party: { kind: "group", group },
-		key: partyKey({ kind: "group", group }),
-		label: name,
-		unnamed: false,
-		sort,
-		rank: 0,
-	};
-}
-
 /** A keyed value's source as its object names it: where one target sits (`Locate`), or a Who may table's head. */
 export type KeyedSource = ({ readonly of: "locate" } & LocateSource) | ({ readonly of: "whoMay" } & WhoMaySource);
 
 /** A computed list's source as its object names it: which list, where, for whom, filtered how. */
 export type ComputedSource =
 	| ({ readonly list: "things" | "managed"; readonly workspace: string; readonly asker: Asker } & ThingsFilter)
-	| {
-			readonly list: "linkable";
-			readonly workspace: string;
-			readonly asker: Asker;
-			readonly of: string;
-			readonly words: readonly string[];
-	  }
+	| { readonly list: "linkable"; readonly workspace: string; readonly asker: Asker; readonly of: string }
 	| { readonly list: "people"; readonly workspace: string; readonly asker: Asker }
+	| ({ readonly list: "picker" } & PickerSource)
 	| ({ readonly list: "whoMay" } & WhoMaySource);
 
 /**
@@ -462,7 +461,7 @@ export function rowsSpecOf(r: ListReads, source: ComputedSource): RowsSpec<Schem
 			return {
 				...base,
 				order: ThingRowOrder,
-				compute: () => linkableList(r, workspace, asker, source.of, source.words),
+				compute: () => linkableList(r, workspace, asker, source.of),
 				keyed: { of: "things", keyOf: thingKey },
 			};
 		case "people":
@@ -472,49 +471,28 @@ export function rowsSpecOf(r: ListReads, source: ComputedSource): RowsSpec<Schem
 				compute: () => peopleList(r, workspace, asker),
 				keyed: { of: "parties", keyOf: partyKeyOf },
 			};
+		case "picker":
+			return {
+				...base,
+				order: PickerRowOrder,
+				compute: () => pickerList(r, source, r.pickerRead),
+				keyed: { of: "parties", keyOf: partyKeyOf },
+			};
 		case "whoMay":
 			return {
 				...base,
 				order: LineOrder,
 				compute: () => whoMayList(r, source),
-				keyed: { of: "parties", keyOf: partyKeyOf },
+				keyed: { of: "parties", keyOf: lineKeyOf },
 			};
 	}
 }
 
 /** A thing row's key. */
-const thingKey = (row: { readonly thing: string }): string => row.thing;
+const thingKey = (row: { readonly id: string }): string => row.id;
 
-/** A party row's or a Who may line's party key. */
-const partyKeyOf = (row: { readonly key: string }): string => row.key;
+/** A party row's party key. */
+const partyKeyOf = (row: { readonly id: string }): string => row.id;
 
-/**
- * The roots list's rows of `person` (`RootsList`, target §14): an owner's Pi; anyone else's the workspaces where
- * their parties are put in, that they are present in and aren't present at its parent (keyed reads of their member
- * rows, `presentAt` at each place and its parent: O(their parties' member rows)).
- */
-export function rootRows({ rules, c }: ListReads, person: string): ChildRow[] {
-	const who = rules.who({ kind: "person", person });
-	if (who.everything) {
-		// Pi: the one line without a parent.
-		const pi = c.workspaces.index("children").get("").values().next().value;
-		return pi === undefined ? [] : [childRowOf(pi)];
-	}
-	const roots = new Map<string, ChildRow>();
-	for (const party of partyKeysOf(who)) {
-		for (const { workspace } of c.members.index("byParty").get(party).values()) {
-			if (roots.has(workspace) || !rules.presentAt(workspace, who)) continue;
-			const line = c.workspaces.get({ workspace })!;
-			if (line.parent === "" || !rules.presentAt(line.parent, who)) roots.set(workspace, childRowOf(line));
-		}
-	}
-	return [...roots.values()];
-}
-
-/** A workspace's line as a list row shows it (`ChildRow`). */
-export function childRowOf({ workspace, kind, name, sort }: ChildLine): ChildRow {
-	return { workspace, kind, name, sort };
-}
-
-/** The fields of a workspace's line a list row shows. */
-type ChildLine = { readonly workspace: string; readonly kind: string; readonly name: string; readonly sort: string };
+/** A Who may line's party key. */
+const lineKeyOf = (row: { readonly key: string }): string => row.key;

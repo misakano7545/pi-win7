@@ -36,7 +36,16 @@ import type { Caches, Reads } from "./caches.ts";
 import { type CheckIn, notWorkspaceBelow, type Permission } from "./checks.ts";
 import { partyKey } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { type Changes, Links, Switches, type Tables, TickRows, WorkspaceMembers, Workspaces } from "./tables.ts";
+import {
+	type Changes,
+	Links,
+	pathOf,
+	Switches,
+	type Tables,
+	TickRows,
+	WorkspaceMembers,
+	Workspaces,
+} from "./tables.ts";
 
 /** What an archive or a restore names: the workspace it acts on, and the live workspace it is asked through. */
 export type ArchiveArgs = { readonly parent: string; readonly thing: string };
@@ -173,7 +182,10 @@ export class ArchiveWrites {
 		const t = this.#t;
 		const set = { archivedAt: value };
 		const agents = agentsOf(workspaces);
-		tx.updateWhere(t.workspaces, (w) => and(inArray(w.workspace, workspaces), eq(w.archivedAt, 0)), set);
+		tx.updateWhere(t.workspaces, (w) => and(inArray(w.workspace, workspaces), eq(w.archivedAt, 0)), {
+			...set,
+			archived: true,
+		});
 		tx.updateWhere(t.links, (l) => and(inArray(l.workspace, workspaces), eq(l.archivedAt, 0)), set);
 		tx.updateWhere(t.ticks, (g) => and(inArray(g.workspace, workspaces), eq(g.archivedAt, 0)), set);
 		tx.updateWhere(t.switches, (s) => and(inArray(s.workspace, workspaces), eq(s.archivedAt, 0)), set);
@@ -252,13 +264,19 @@ export class ArchiveWrites {
 	 * held out, back; each group of rows naming parties to its stamp, named by the workspaces and keys its rows were
 	 * matched by (any row of an involved archive in one of them naming one of the keys is one of the group's: it is
 	 * matched by the same reads and takes the same stamp); the things whose links come back and the marks on all of
-	 * these, back. The groups' rows and the rest are apart, so the order of the writes changes nothing.
+	 * these, back. The move back to live runs first, and that order matters in one case: a group may name a workspace
+	 * coming back together with a key held out only elsewhere (not in `held`), and a row of that workspace naming that
+	 * key belongs back live; the move to live takes it first, so the group's move after it (of the archives' values) no
+	 * longer matches it. Run the other way round, the group would stamp it.
 	 */
 	#writeRestore(tx: Tx, plan: RestorePlan): void {
 		const t = this.#t;
 		const { values, coming, held } = plan;
 		const live = { archivedAt: 0 };
-		tx.updateWhere(t.workspaces, (w) => and(inArray(w.workspace, coming), inArray(w.archivedAt, values)), live);
+		tx.updateWhere(t.workspaces, (w) => and(inArray(w.workspace, coming), inArray(w.archivedAt, values)), {
+			...live,
+			archived: false,
+		});
 		tx.updateWhere(t.links, (l) => and(inArray(l.workspace, coming), inArray(l.archivedAt, values)), live);
 		for (const rows of partyRows(t)) {
 			rows.move(tx, { workspaces: coming, values, without: held }, 0);
@@ -306,11 +324,12 @@ export class ArchiveWrites {
 		const t = this.#t;
 		const line = await tx.get(t.workspaces, { workspace: thing });
 		if (line === undefined) return NONE;
-		if (line.archivedAt === 0) return { kind: "live", path: line.path };
-		const at = line.path.indexOf(parent);
-		if (at === -1 || at === line.path.length - 1) return NONE;
+		const path = pathOf(line.pathText);
+		if (line.archivedAt === 0) return { kind: "live", path };
+		const at = path.indexOf(parent);
+		if (at === -1 || at === path.length - 1) return NONE;
 		const between: { workspace: string; value: number }[] = [];
-		for (const workspace of line.path.slice(at + 1, -1)) {
+		for (const workspace of path.slice(at + 1, -1)) {
 			const above = await tx.get(t.workspaces, { workspace });
 			if (above === undefined) return NONE;
 			between.push({ workspace, value: above.archivedAt });

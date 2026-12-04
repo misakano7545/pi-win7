@@ -15,9 +15,11 @@ HarnessPlugins)](https://linear.app/earendil/issue/ERNDL-1265)): ten workers wit
 model provider is pi-ai's real Anthropic provider against a local HTTPS stub, idle, an answer, a burst of 20 turns with
 tool calls; its rows of those phases declare the budget in a release run, and a release run over it fails: only a
 release run checks the budget (`npm run release:p4:local -- --bench` runs the bench so; `bench:compare` runs from
-source, where a worker reads near twice a release's). The coding tools and a subagent tool join it
-with [ERNDL-1268 p4: tools reimplemented (the coding tools)](https://linear.app/earendil/issue/ERNDL-1268) and
-[ERNDL-1266 p4: subagents reimplemented (its own plugin)](https://linear.app/earendil/issue/ERNDL-1266).
+source, where a worker reads near twice a release's). Its burst's `read` and `bash` are the bench plugin's stand-ins:
+the coding tools plugin ([ERNDL-1268 Coding Tools](https://linear.app/earendil/issue/ERNDL-1268)) landed without
+joining it (it adds no dependency; Durable's coding tools are in every worker's bundle already), so the real coding
+tools and a subagent tool ([ERNDL-1266 p4: subagents reimplemented (its own
+plugin)](https://linear.app/earendil/issue/ERNDL-1266)) are still to join it.
 
 Where it stands, measured on p3's old base (slayer, Node 26.11.1, the release, USS MiB, median of 20 workers):
 
@@ -101,13 +103,17 @@ base](https://linear.app/earendil/issue/ERNDL-1295), 2026-11-29 and 2026-11-30; 
 `bench/apply.ts` (2026-11-30, peak load 9.7), the last its `--soak` alone (2026-11-30, peak load 4.5). They predate the
 result format and `bench:compare` (below): the runner now rolls out 20 times in a full run (10 quick), and the benches
 read a server after a forced collection, so these rows are where p4 stood, and a change is judged by a compare against
-main. The rows marked "before the apply compared the bases" were measured before the apply recorded them; since, every
-apply in a checkout reads and hashes each recorded base file once (about 21 µs a file; p4's bases are a few hundred
-files, its own and the Chord, Durable and pi-ai sources they load), which is the 11 ms of "an apply, nothing changed,
-the bases recorded", and a release records none. The server's USS is half p3's: p4's `/v1/server` loads no pi-ai
-provider and no plugin but the runner and control (below). Not measured yet: p4's release layout and the phone
-(`bench/skeleton.ts --release` runs the release). Measured on p3 (its skeleton's release, 2026-11-21; the list on p3's
-sessions plugin), the figures p4's items compare with:
+main. Since [ERNDL-1250 p4: The agent thing and SessionAgent](https://linear.app/earendil/issue/ERNDL-1250) the probe's
+`probe.start` makes a real session in Pi and starts its worker (the sessions plugin stops the worker of a session that
+is no workspace), so the skeleton's worker start and its idle worker's memory include that session's harness, holding
+and settings: one step up in those figures at the first daily run after it, a new baseline, not a regression. The rows
+marked "before the apply compared the bases" were measured before the apply recorded them; since, every apply in a
+checkout reads and hashes each recorded base file once (about 21 µs a file; p4's bases are a few hundred files, its own
+and the Chord, Durable and pi-ai sources they load), which is the 11 ms of "an apply, nothing changed, the bases
+recorded", and a release records none. The server's USS is half p3's: p4's `/v1/server` loads no pi-ai provider and no
+plugin but the runner and control (below). Not measured yet: p4's release layout and the phone (`bench/skeleton.ts
+--release` runs the release). Measured on p3 (its skeleton's release, 2026-11-21; the list on p3's sessions plugin), the
+figures p4's items compare with:
 
 | What, measured on p3 | slayer, release | the phone, from source |
 | --- | --- | --- |
@@ -152,8 +158,10 @@ the harness, the coding tools and a subagent tool: never compare the two.
   the facet's start, 71.2, 73.6 and 71.0 MiB with none; V8's heap 40.5 to 40.6 MiB against 37.7 to 38.3.
   `bench/providers.ts` records a worker's heap with one provider's request code against all of them, and what the
   model lists cost per session.
-- **Many workers at once** (p3; p4's sessions item brings the start pass): the start pass starts the worker of every
-  working or sleeping session after a restart, a sleeping session keeps its worker up until its sleep is due, and
+- **Many workers at once** (the start pass, [ERNDL-1250 p4: The agent thing and
+  SessionAgent](https://linear.app/earendil/issue/ERNDL-1250)): whenever the runner changes (a restart, a reload of the
+  runner plugin), the start pass starts the worker of every working or sleeping session, at most four at once, so a Pi
+  with many sessions doesn't fork them in one moment; a sleeping session keeps its worker up until its sleep is due, and
   nothing caps live workers. On Android that meets the 32-child-process limit unless it is lifted (`testing.md`,
   Android).
 - **Telemetry:** a healthy turn should store no spans; at most 1 KB of metrics per process per 10 s; the store
@@ -302,20 +310,75 @@ the harness, the coding tools and a subagent tool: never compare the two.
   present there: its opening (to its first page) 94.9 ms (75.9 on b5f4a6331), a session archived until the open fold
   shows it 78.9 ms (each a read of the three statements and the judging), and the heap the open fold holds 1.5 MiB after
   full collections (about 150 bytes per archived child: its row in the fold's source; nothing while closed).
+- **Moving a workspace** (`bench/move.ts`, ERNDL-1343, with its quick test `bench/test/move.test.ts`; its prototype's
+  one `heavy.sh bench` run, e0f7dc090, peak load 13.2): the archive's project (10,188 live sessions, 512 archived:
+  10,701 lines rewritten, 139,229 tick rows). The move to the write's answer 412 ms (393 to 451; about 38 µs a line: the
+  statement's three `pathText` indexes and the cached `byPrefix` indexes refiling each line), of which the World's part
+  of the commit 3.3 ms with no list open; a report queued behind it waits as long (413 ms). The first move, also
+  removing 101 put-ins, 100 tick rows and an invite, 447 ms. With a member's lists open (the project's children, a
+  by-place view of every session under the Org, 50 small views elsewhere): 551 ms, the World's part 62 ms on the
+  prototype, which rebuilt every open view. The pre-move report on the prototype: the lost set 0.17 ms (two World
+  answers), the stored choices naming them 68 ms by the thing's index (40,376 index rows, 20,000 outside the project) or
+  43 ms by each session's key (10,188 reads). The built bench measures the report through the sessions plugin's real
+  contribution (budget 100 ms), the World's part with 200 workers' `Gives` and with 50 presence askers held below, the
+  World's part with lists open now that a move reaches only the views near it (budget 40 ms), and the query runs 1,000
+  held `Workspace` objects add to a move (budget 0). The daily run on main records the built range's numbers.
 - **The machines** (`bench/environments.ts`, ERNDL-1261): in a team where the person gets answers for 200 things beside
   4 machines, `Machines { workspace }`'s first value, the Agents' Work withheld on a machine until an open picker shows
   it (the picker is one derive over the World's answers: no query runs, counted), the heap one open picker holds (per
   picker, 100 open), and the machine part's `env` per call on a worker beside a direct `new NodeExecutionEnv`. Targets:
   a tick change in well under a millisecond; an open picker under 2 KiB beyond Chord's own; `env` within a microsecond
   of the direct call. No numbers yet: the daily run on main records them.
-- **The address** (`bench/route.ts`, ERNDL-1254): a navigation as the page makes it, the address parsed into a route
-  and its target's address formatted back, over target §21's table of addresses, in navigations per second and heap
+- **Sessions in lists** (`bench/session-lists.ts`, ERNDL-1276): a team of 50 persons, a project of 500 answered sessions
+  and 9 of 20, a sidebar plugin's Selections: a newer answer makes a session the person had read unread, then from
+  `MyMarks.set` until all three of their open lists show the read (the project's sessions and its level carry the new
+  mark, and the session has left the active sessions under the team), and `markOf` over the level of 500 rows (a
+  render pass) with what a pass allocates. Targets: the mark in a few milliseconds (one keyed write and its routed
+  splices, no list built again); `markOf` a few microseconds a pass, allocating nothing. No numbers yet: the daily run
+  on main records them.
+- **The address** (`bench/route.ts`, ERNDL-1254, its addresses the full paths of ERNDL-1409): a navigation as the page
+  makes it, the address parsed into a route and its target's address formatted back, over target §21's table of
+  addresses, in navigations per second and heap
   bytes allocated per navigation; `--app p3` runs p3's own `routeOf` and `targetPath` (copied into
   `bench/support/route-p3-side.ts`, as p3 keeps `routeOf` to its module) under the same names. The budget: no slower than
   p3 (`bench:compare -- --against p3 route`). No numbers yet: the daily run on main records them.
+- **The transcript** (`bench/transcript.ts`, ERNDL-1267; the rules are things-decisions 214): a session of 2,000 entries
+  (30 % person messages, 30 % answers with Markdown and code, 40 % tool calls with outputs up to 200 lines) on the
+  probe's page, at `PHONE` with the CPU slowed 4 times and at `DESKTOP` unslowed. Targets: opening (the page opened to
+  the newest rows painted) at most 150 ms on the desktop and 400 ms on the phone; streaming one growing answer at 50
+  deltas a second, the page's script time per frame at the 95th percentile at most 4 ms (desktop) and 12 ms (phone),
+  from a CPU profile of the page's main thread sampled every 100 µs, its script samples summed per frame the page drew
+  (from one `requestAnimationFrame` timestamp to the next; `bench/support/frame-script.ts`), and no long task over 50
+  ms; scrolling the loaded conversation from its end to its start at 3,000 px/s, after a wheel turn left following the
+  end, at most 5 dropped frames in 100 on the phone; the page's heap for the 2,000 loaded entries at most 60 MiB above
+  an empty session's page; the worker's view mapping per commit (allocation per commit of a 100-entry window). The
+  counted rules are tests in every run (`plugins/transcript/test/transcript-view.test.ts`): no row drawn before renders
+  again while an answer streams, the streaming row at most once per frame; a new entry renders its own row and those it
+  brings into the drawn band, no other; while following, every painted frame is at the end (no more than 4 px short:
+  on opening, as an entry arrives, while an answer streams); at most 60 rows in the DOM on the phone; one Durable
+  observation per conversation; references, never bytes, for images (a 50-entry window with ten 2 MB screenshots under
+  200 KiB). The bench needs a browser (`CHROMIUM_BIN`). No numbers yet: the daily run on main records them. The
+  page's base bundle gained 1,791 B gzipped with the transcript's exports (Durable's `ConversationTranscript` and entry
+  kinds, the transcript's tokens and registries; 536,384 to 538,175 B, measured as below).
 - **The page's fonts:** the UI's Inter (`/fonts/inter/`, every subset by `unicode-range`, cached a day) adds about
   50.7 KB to a first page load in a latin script: 2.4 KB of stylesheet and the 48.3 KB latin file; the other subsets
   load only when the page's text needs them (85 KB for latin-ext, 10-26 KB each for Cyrillic, Greek, Vietnamese).
+- **Request waves per open** (`test/open-request-waves.test.ts`, ERNDL-1476): on a phone the server answers a hold in a
+  few ms and a round trip to the server costs 30 to 100 ms, so an open's latency is mostly the requests it sends one
+  after another, each waiting for an earlier answer. The test delays the page's link 80 ms each way on a quiet fixture
+  and counts each open's request waves (the requests the page sends before it reads an answer; one sent after reading an
+  answer starts the next): a workspace's link or a crumb to it 2 (its `Locate` and its `Workspace` together, then its
+  view's lists; on a phone, then its parent's `Workspace` for General's ticks), a notebook 1 (its row opens it at the
+  address naming its view: `Locate` and the notebook with its list together; a reload of that address 1), a typed link
+  to a notebook naming no view 2 (`Locate` decides the view, whose hold names its list), a thing's Who may 1, a phone's
+  section 1, the phone's places sheet 0, Back within the linger 0 (also to a notebook after its Settings face). Before
+  holds named their follows, a list took two waves (`hold`, then `follow` after its answer), Back two, a phone's
+  section two the first time. It counts no network round trips: the flow-control window's stalls (an `ack`, then the
+  provider's next answer) are not in it, and a page busy rendering can split a wave. First-answer guarantees are Chord's
+  tests' (a hold's follow set in its first live state). What keeps the waves there: a hold names the followed members
+  its holder reads (`follow`), so its first answer carries them; a held reference keeps following what its holders named
+  until released, lingering too; a workspace's address holds its `Workspace` beside `Locate`; a thing's row opens it at
+  its final address. A view that reads a followed member its hold does not name pays one more wave.
 - **Bytes on the wire:** none measured per action yet. A UI package sets a budget for its common actions (opening a
   session, switching conversations, a streamed answer) and measures it with `chord.link.bytes`. The page bundle starts
   at about 140 KB gzipped for Chord's web client alone.

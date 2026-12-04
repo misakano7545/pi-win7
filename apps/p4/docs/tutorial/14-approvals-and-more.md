@@ -48,10 +48,9 @@ call, and the wait may take hours, through worker restarts. **Example:** in Depl
 bash command before it runs, but the agent still needs bash. **Rule:** p4's base has no approvals machinery. A plugin
 that wants approvals (or a policy that blocks some calls outright) gives the harness a Durable hook: `beforeTool` sees
 each call and passes it, blocks it, or parks it with `sleep` until an answer arrives as a Durable signal. How the
-question reaches a person, and who may answer, are the plugin's. Today the hook comes from an always-installed
-extension (`HarnessPlugins`, in every conversation of every session); a kind's part gets `hooks` with
-[ERNDL-1360 p4: a kind's worker part gives Durable hooks](https://linear.app/earendil/issue/ERNDL-1360) (planned), so
-a hook applies only while a thing of the kind is held.
+question reaches a person, and who may answer, are the plugin's. The hook comes from an always-installed extension
+(`HarnessPlugins`, in every conversation of every session) or from a kind's part (`hooks`), applied only while a thing
+of the kind is held.
 
 ### The code: a gate on bash
 
@@ -70,12 +69,21 @@ export default defineFacet((_host, self) => {
       const key = digest(call.arguments);                                       // other arguments, another question
       const answer = await api.readSignal(Approval, key, context);
       if (answer === undefined) return { sleep: { signals: [Approval.key(key)] } };   // parked until answered
-      return answer.value.allow ? undefined : { block: "Not approved" };
+      return answer.kind === "value" && answer.value.allow ? undefined : { block: "Not approved" };
     },
   })] })]);
 });
 ```
 
+- **As a kind's part:** the same `hook(...)` array, made once, given as `hooks` by the part of a deploy kind,
+  `thingHarness(self, DeployKind, (things) => ({ tools: deployTools(things), hooks: APPROVALS }))`, gates only while
+  the agent holds a deploy target; letting the last one go wakes its parked calls, which are checked again without the
+  gate: each runs if its tool is still offered and the other gates pass.
+- **Order:** hooks run in install order: the always-installed extensions present when the worker opened, then every
+  extension added later in the order added (each kind's, an always-installed one contributed later). A hook that
+  rewrites the arguments may run after a gate saw them, so a gate can't rely on its place.
+- **A throwing hook:** a throwing `beforeTool` blocks the call with its text, reported nowhere; any other is reported
+  naming its kind and skipped.
 - **Every wake asks again:** the answer, an extension installed or removed, and a reopened harness wake the call, and
   its `beforeTool` hooks run again from the top. Keyed by the arguments, a yes never applies to another command.
 - **The plugin delivers the answer:** whatever shows Leo the question hands his answer to the parked task with
@@ -245,7 +253,7 @@ export const Theme = definePreference("chrome.theme", {
 | `chrome.theme` | chrome | system, light or dark |
 | language | chrome | the language messages show in |
 | Start in | chrome | where a page load at `/` goes instead of home; inside the page `/` stays home; one the person is no longer present in is ignored |
-| `coding.sidebar` | coding | the rail's arrangement: section order, collapsed groups, time windows; fixed defaults until step 5 (its pins are the coding app's mark `coding.pinned`, not a preference: [ERNDL-1276](https://linear.app/earendil/issue/ERNDL-1276), planned) |
+| `coding.sidebar` | coding | the rail's arrangement: section order, collapsed groups, time windows; fixed defaults until step 5 (its pins are the coding app's mark `coding.pinned`, not a preference: [ERNDL-1277](https://linear.app/earendil/issue/ERNDL-1277), planned) |
 | `views` | things | per workspace, the view the person chose in the View menu, and at home the home view (chapter 13) |
 
 ### What happens when Leo picks dark
@@ -283,7 +291,7 @@ imported(thing: string, input: ArchiveIn, fromVersion: number, ctx: Ctx): Promis
 |---|---|
 | `hook(ToolTask, { beforeTool })` | a call passed (`undefined`), blocked (`{ block }`) or parked (`{ sleep: { signals } }`): Durable's |
 | `defineSignal`, `api.readSignal` | the answer a parked call waits for, read on every wake |
-| `HarnessPlugins` | an extension in every conversation; a kind's part gets `hooks` with ERNDL-1360 (planned) |
+| `HarnessPlugins`; a part's `hooks` | an extension in every conversation; a kind's hooks, only while a thing of it is held |
 | `definePreference(key, { version, schema, default, migrate? })` | a per-person value, declared in shared code |
 | `Preferences` | the server registry; writes are checked against the schema |
 | `preferenceView(self, { preference, title, View })` | a part in `/me` → Preferences |

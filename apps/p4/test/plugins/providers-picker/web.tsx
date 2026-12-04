@@ -1,11 +1,12 @@
-// The model picker's page for its browser tests (test code): a home view with pickers in each state, on fixed rows: one
-// to choose with (its choice shown beside it), one read-only, one loading, one with no models, one whose value is not
-// offered. Its own home view sorts first (`p4-providers-picker`), so the page opens on it. With `localStorage`'s
-// `providers-picker.hooks` set (`{ workspace, session }`) it shows instead what the hooks answer: `useNewSessionModels`
-// of the workspace from two components, and `useSessionModels` of the session.
+// The model picker's page for its browser tests (test code): a global app with pickers in each state, on fixed rows:
+// one to choose with (its choice shown beside it), one read-only, one loading, one with no models, one whose value is
+// not offered, one with a value and no models at all, one whose only provider offers no model. It is the only global
+// app the tests load (they leave Super Admin out), so home draws it. With `localStorage`'s `providers-picker.hooks` set
+// (`{ workspace, session }`) it shows instead what the hooks answer: `useNewSessionModels` of the workspace from two
+// components, and `useSessionModels` of the session.
 
 import { defineFacet, defineMessages, type ModelChoice, Translations } from "@earendil-works/p4/v1";
-import { homeView, ModelPicker, useNewSessionModels, useSessionModels } from "@earendil-works/p4/v1/web";
+import { appView, FolderIcon, ModelPicker, useNewSessionModels, useSessionModels } from "@earendil-works/p4/v1/web";
 import { useState } from "react";
 
 const messages = defineMessages("providers-picker", { en: { home: "Picker" } });
@@ -30,7 +31,7 @@ const ROWS = [
 
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
-	homeView(self, { view: "providers-picker.home", title: messages.message("home"), View: Pickers });
+	appView(self, { app: "providers-picker.home", title: messages.message("home"), Icon: FolderIcon, View: Pickers });
 });
 
 /** Where the test names what the hooks are asked for. */
@@ -38,7 +39,7 @@ const HOOKS = "providers-picker.hooks";
 
 /** The pickers, or the hooks' answers when the test asks for them. */
 function Pickers() {
-	// The test sets what the hooks are asked for before it opens the page (the home's address keeps no query).
+	// The test sets what the hooks are asked for before it opens the page (home's address names only its app).
 	const asked = localStorage.getItem(HOOKS);
 	if (asked !== null) {
 		const { workspace, session } = JSON.parse(asked) as { workspace: string; session: string };
@@ -94,6 +95,12 @@ function Choosing() {
 			</div>
 			<div data-picker="gone">
 				<ModelPicker models={ROWS} value={{ provider: "x", model: "gone", thinking: "off" }} />
+			</div>
+			<div data-picker="empty-account">
+				<ModelPicker models={[{ ...ROWS[0]!, models: [] }]} onChange={setValue} value={null} />
+			</div>
+			<div data-picker="gone-none">
+				<ModelPicker models={[]} onChange={setValue} value={{ provider: "x", model: "gone", thinking: "off" }} />
 			</div>
 		</div>
 	);

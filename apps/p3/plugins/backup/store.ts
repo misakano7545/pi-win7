@@ -1,6 +1,6 @@
-// The backup plugin's store, once per server, and the only writer of its data: whether sessions are backed up by
-// default, each session's own choice, and each session's backup state with how many sessions are in each state. The
-// plugin's remotes (`server.ts`) are doors to it.
+// The backup plugin's store, once per server, and the only writer of its data: whether the Pi is backed up, where
+// backups go, and each session's backup state with how many sessions are in each state. The plugin's remotes
+// (`server.ts`) are doors to it.
 
 import { randomUUID } from "node:crypto";
 import {
@@ -51,28 +51,24 @@ import { messages } from "./messages.ts";
 import { BackupTargets, type BackupTargetType, openChoice } from "./targets.ts";
 
 /**
- * The backup's store, once per server: whether sessions are backed up by default, where backups go, each session's own
- * choice, and each session's backup state.
+ * The backup's store, once per server: whether the Pi is backed up, where backups go, and each session's backup
+ * state.
  */
 export const BackupStore = local("backup.store", {
-	// Version 2: where backups go (`target`, `setTarget`). Version 3: `target` carries its id.
-	version: 3,
+	// Version 2: where backups go (`target`, `setTarget`). Version 3: `target` carries its id. Version 4: `anyBackedUp`.
+	// Version 5: no session's own choice (`choices`, `setSession`, `anyBackedUp` gone); `enabled`, `setEnabled`.
+	// Version 6: `has` and `forget`, for a deleted session's backup (`deletions.ts`). Version 7: `track`.
+	version: 7,
 	params: {},
 	members: {
-		defaultEnabled: bool(),
-		/** Sets whether sessions without a choice of their own are backed up. */
-		setDefault: method(bool()),
+		/** Whether the Pi is backed up: every session and the server's own store. */
+		enabled: bool(),
+		/** Turns the Pi's backup on or off. */
+		setEnabled: method(bool()),
 		/** Where backups go, with its id; `null` until the owner chose. */
 		target: union([ChosenTarget, nul()]),
 		/** Sets where backups go (checked and opened once, refused with why), or `null` for nowhere. */
 		setTarget: method(union([TargetChoice, nul()])),
-		/** Each session's own choice: on, off, or `null` to follow the default. A session without a row follows it. */
-		choices: queries(obj({ enabled: union([bool(), nul()]) }), {
-			/** Session `session`'s own choice, if it has one. */
-			one: obj({ session: str() }),
-		}),
-		/** Sets session `session`'s own choice; `null` goes back to the default. */
-		setSession: method(obj({ session: str(), enabled: union([bool(), nul()]) })),
 		/** Each session's backup state, for sessions that reported one. */
 		states: queries(SessionBackupRow, {
 			/** Session `session`'s state, if it reported one. */
@@ -84,10 +80,22 @@ export const BackupStore = local("backup.store", {
 		counts: Counts,
 		/** Keeps session `session`'s reported state: written only when it differs from the stored one. */
 		report: method(obj({ session: str(), status: BackupStatus })),
+		/** Whether session `session` has a row here: this Pi began backing it up (`track` made the row). */
+		has: method(obj({ session: str() }), bool()),
+		/**
+		 * Records that session `session`'s upload begins: a row with no state yet, when it has none. Before anything of
+		 * it reaches the target, so its deletion always finds its backup (its first report may come after).
+		 */
+		track: method(obj({ session: str() })),
+		/** Forgets session `session` (deleted on this Pi): its row goes, and its count with it. */
+		forget: method(obj({ session: str() })),
 	},
 });
 
-/** Whether sessions are backed up by default. Off until the owner turns it on. */
+/**
+ * Whether the Pi is backed up (`defaultEnabled`: its name from when each session could choose for itself, kept as stored).
+ * Off until the owner turns it on.
+ */
 const Settings = defineDocument("backup.settings", {
 	schema: obj({ defaultEnabled: bool() }),
 	version: 1,
@@ -221,9 +229,15 @@ const SessionsV4 = evolveTable(SessionsV3, (t) =>
  * Version 5: the state's cells at version 3 (`StoredState`: `catch_up_failed`). A cell of version 2 reads as it is:
  * every state version 2 can hold, version 3 holds too.
  */
-const Sessions = evolveTable(SessionsV4, (t) =>
+const SessionsV5 = evolveTable(SessionsV4, (t) =>
 	t.json("state", json(StoredState, { version: 3, migrate: (old) => old as StoredState })),
 );
+
+/**
+ * Version 6: no session's own choice (`enabled` dropped): the Pi is backed up whole or not at all. A row that held only
+ * a choice keeps no state (`kind` `none`): no list or count reads it, and the session's first report fills it.
+ */
+const Sessions = evolveTable(SessionsV5, (t) => t.drop("enabled"));
 
 /** Version 2's choice text as `enabled`: `on` and `off`; `default` follows the default (missing). */
 function enabledOfText(text: string): boolean | undefined {
@@ -285,8 +299,8 @@ export function serveStore(host: FacetHost<P3Principal>): void {
 		const counts = self.document(StateCounts);
 		const sessions = self.get(SessionsStore, {});
 		return {
-			defaultEnabled: self.derive([settings], ([value]) => value.defaultEnabled),
-			setDefault: async (on, ctx) => {
+			enabled: self.derive([settings], ([value]) => value.defaultEnabled),
+			setEnabled: async (on, ctx) => {
 				await settings.change((draft) => {
 					draft.defaultEnabled = on;
 				}, ctx);
@@ -314,15 +328,6 @@ export function serveStore(host: FacetHost<P3Principal>): void {
 				}, ctx);
 				return null;
 			},
-			choices: self.queries(
-				rows,
-				{ map: (row) => ({ enabled: row.enabled ?? null }), reads: ["enabled"] },
-				{
-					// The key.
-					one: ({ session }: { session: string }) =>
-						query(Sessions).where((c) => eq(c.session, Session({ id: session }))),
-				},
-			),
 			states: self.queries(
 				rows,
 				// Neither query reads a row without a state: `one` leaves out `none`, and `inState` takes a stored kind only.
@@ -372,17 +377,24 @@ export function serveStore(host: FacetHost<P3Principal>): void {
 				}
 				return null;
 			},
-			setSession: async ({ session, enabled }, ctx) => {
-				// A choice for a session that does not exist would be a row nobody reads.
-				await mustExist(sessions, session, ctx);
+			track: async ({ session }, ctx) => {
+				await self.tx(async (tx) => {
+					const key = { session: Session({ id: session }) };
+					// A row with no state: no list or count reads it until the session's first report fills it.
+					if ((await tx.get(rows, key)) === undefined) tx.put(rows, { ...key, kind: "none", since: 0 });
+					return null;
+				}, ctx);
+				return null;
+			},
+			has: ({ session }, ctx) =>
+				self.tx(async (tx) => (await tx.get(rows, { session: Session({ id: session }) })) !== undefined, ctx),
+			forget: async ({ session }, ctx) => {
 				await self.tx(async (tx) => {
 					const key = { session: Session({ id: session }) };
 					const row = await tx.get(rows, key);
-					if (row === undefined) {
-						if (enabled !== null) tx.put(rows, { ...key, enabled, kind: "none", since: 0 });
-					} else if (enabled === null && row.state === undefined) tx.delete(rows, key);
-					// The row also holds the session's state: only `enabled` changes (`undefined` clears it).
-					else tx.update(rows, key, { enabled: enabled ?? undefined });
+					if (row === undefined) return null;
+					tx.delete(rows, key);
+					if (row.state !== undefined) recount(await tx.draft(counts), row.state.kind, undefined);
 					return null;
 				}, ctx);
 				return null;
@@ -430,8 +442,11 @@ function sameState(a: StoredState, b: BackupState): boolean {
 	}
 }
 
-/** Moves one session from state `from` (`undefined`: not counted yet) to state `to` in `counts`. */
-function recount(counts: Counts, from: keyof Counts | undefined, to: keyof Counts): void {
+/**
+ * Moves one session from state `from` (`undefined`: not counted yet) to state `to` (`undefined`: no longer counted) in
+ * `counts`.
+ */
+function recount(counts: Counts, from: keyof Counts | undefined, to: keyof Counts | undefined): void {
 	if (from !== undefined) counts[from] -= 1;
-	counts[to] += 1;
+	if (to !== undefined) counts[to] += 1;
 }

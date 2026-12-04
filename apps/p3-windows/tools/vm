@@ -49,6 +49,10 @@ STATE=${PI_WIN_STATE:-$HOME/.config/pi-windows}
 KEY=$STATE/id_ed25519
 QEMU_DIR=${PI_WIN_QEMU_DIR:-$HOME/Developer/VMs/win11}
 REMOTE='C:\dev\p3-windows'
+# The host bridge's shared fixture (ERNDL-1474, section 8), which the app's stand-in serves and its unit tests run: in
+# the VM where the projects find it, beside the app's folder as in the repo.
+FIXTURE=$APP/../p4/plugins/host-bridge/test/fixture
+REMOTE_FIXTURE='C:\dev\p4\plugins\host-bridge\test\fixture'
 PUBLISH='C:\dev\p3-windows-publish'
 DEVTOOLS_PORT=9222
 
@@ -102,11 +106,21 @@ shot() {
 	rm -f "$file"
 	case $TARGET in
 		qemu)
-			printf 'screendump %s -f png\n' "$file" | nc -U "$QEMU_DIR/monitor.sock" -w 1 >/dev/null
-			for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$file" ] && break; sleep 0.3; done ;;
+			# QEMU's monitor reads a path from its own working directory and splits one with a space: it writes to an
+			# absolute path of this run's own, moved into place once it is there (another command may write $file
+			# meanwhile); its folder is removed either way (no EXIT trap: a command holding the VM's lock keeps its own).
+			local dir
+			dir=$(mktemp -d /tmp/pi-vm-shot.XXXXXX)
+			printf 'screendump %s -f png\n' "$dir/screen.png" | nc -U "$QEMU_DIR/monitor.sock" -w 1 >/dev/null || true
+			for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$dir/screen.png" ] && break; sleep 0.3; done
+			local moved=false
+			[ -s "$dir/screen.png" ] && mv "$dir/screen.png" "$file" && moved=true
+			rm -rf "$dir"
+			$moved || { echo "shot: QEMU wrote no screenshot, or it could not be moved to $file" >&2; exit 1; } ;;
 		parallels)
 			prlctl capture "$PRL_VM" --file "$file" >/dev/null ;;
 	esac
+	[ -s "$file" ] || { echo "shot: no screenshot was written" >&2; exit 1; }
 	echo "$file"
 }
 
@@ -212,15 +226,19 @@ exit \$code"
 	"${SSH[@]}" "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $(encode "$bootstrap"); exit \$LASTEXITCODE"
 }
 
-# The app's folder, without build output; what is no longer on the Mac goes in the VM too (the build compiles every file
-# it finds), the build output stays.
+# The app's folder, without build output, and the fixture's files the projects take (Pi.csproj's stand-in,
+# Pi.Core.Tests.csproj's conformance.json: a file one of them takes is named here too; overwritten, nothing else of
+# that folder touched); what is no longer on the Mac goes in the VM too (the build compiles every file it finds), the build
+# output stays.
 # Under the lock, held from here to the command's end unless this run holds it already.
 sync() {
 	hold
-	ps "New-Item -ItemType Directory -Force '$REMOTE' | Out-Null
+	ps "New-Item -ItemType Directory -Force '$REMOTE', '$REMOTE_FIXTURE' | Out-Null
 Get-ChildItem '$REMOTE' -Recurse -File | Where-Object { \$_.FullName -notmatch '\\\\(bin|obj|TestResults)\\\\' } | Remove-Item -Force"
 	COPYFILE_DISABLE=1 tar -czf - -C "$APP" --exclude bin --exclude obj --exclude .vs --exclude TestResults . |
 		"${SSH[@]}" "tar -xzf - -C ${REMOTE//\\//}"
+	COPYFILE_DISABLE=1 tar -czf - -C "$FIXTURE" stand-in.html stand-in.js conformance.json |
+		"${SSH[@]}" "tar -xzf - -C ${REMOTE_FIXTURE//\\//}"
 }
 
 # dotnet format in the VM (the .NET SDK is there), then the C# files it changed back here. A file edited here since the
@@ -417,7 +435,7 @@ measure() {
 	publish "$rid"
 	dir="$PUBLISH\\$rid"
 	exe="$dir\\Pi.exe"
-	page="$dir\\StandIn\\index.html"
+	page="$dir\\StandIn\\stand-in.html"
 	echo "== size: $dir"
 	ps "& '$REMOTE\\tools\\measure.ps1' size '$dir'"
 	# Asks a run under way to stop, ends the measured app, puts the stand-in's page back. Global, not local: the trap

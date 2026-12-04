@@ -1,9 +1,9 @@
 # 11 · Sessions: a workspace with agents in it
 
-This chapter teaches sessions as decided: the agent thing as [ERNDL-1250 p4: The agent thing and
-SessionAgent](https://linear.app/earendil/issue/ERNDL-1250) builds it (planned), made as a fixed thing in the
-session's own make commit (target §8, "Fixed things"). None of the sessions part is built yet: main has no sessions
-plugin, agent kind or session workspace kind (target §9).
+This chapter teaches sessions as built: the agent thing as [ERNDL-1250 p4: The agent thing and
+SessionAgent](https://linear.app/earendil/issue/ERNDL-1250) built it in the sessions plugin, made as a fixed thing in
+the session's own make commit (target §8, "Things a workspace is made with", §9). Archiving subagents comes with
+ERNDL-1266 (planned).
 
 ## The use case
 
@@ -29,20 +29,22 @@ coding app's list of sessions) lists Deploy fix but not Rotate keys, and reading
 
 ## What Anna sees
 
-*Deploy fix in Anna's browser: the header's chips are the agent thing's settings, the transcript shows tool calls as
-cards.*
+*Deploy fix in Anna's browser: the header's location chip and the composer's model and thinking pickers are the agent
+thing's settings, the transcript shows tool calls as cards.*
 
 ```mock
 <div class="win">
   <div class="bar"><span class="crumbs">Pi › Coding › p3 › <b>Deploy fix</b></span><span class="who">Anna</span></div>
   <div class="body">
-    <div class="row"><span class="input">gpt-5.5 ▾</span> <span class="chip">This device: /home/anna/p3-release</span> <span class="btn">Settings</span></div>
+    <div class="row"><span class="chip">This device: /home/anna/p3-release</span>
+      <span class="btn">Settings</span></div>
     <div class="row"><b>Anna</b> Run the release build in ~/p3-release and tell me what fails.</div>
     <div class="row"><span class="badge k-machine">→</span> Moved to /home/anna/p3-release <span class="muted">· location_move</span></div>
     <div class="row"><span class="badge k-machine">$</span> npm run build <span class="muted">· bash · exit 1</span></div>
     <div class="row"><span class="badge k-notes">S</span> Ran a script <span class="muted">· 3 calls</span></div>
     <div class="row"><b>Agent</b> <span class="muted">The build fails in packages/ai: a missing export …</span></div>
-    <div class="row"><span class="input">Write to the agent…</span> <span class="btn primary">Send</span> <span class="btn">Stop</span></div>
+    <div class="row"><span class="input">Message the agent…</span> <span class="btn primary">Send</span></div>
+    <div class="row"><span class="input">gpt-5.5 (OpenAI) ▾</span> <span class="input">medium ▾</span></div>
   </div>
 </div>
 ```
@@ -103,18 +105,18 @@ Read without Send on A.
 | Read (`read`) | people and agents | see the transcripts (gives no member) |
 | Send (`send`) | people | write to the agents; includes Read |
 | Stop (`stop`) | people | stop a run; includes Read |
-| Configure (`configure`) | people and agents | `setModel`, `moveLocation`, `setCompaction`; no Read |
-| Archive subagents (`archive`) | people and agents | `archiveAgent`: a subagent leaves the list and stops its work |
+| Configure (`configure`) | people and agents | `setModel`, `moveLocation`, `setCompaction`; includes Read |
+| Archive subagents (`archive`, ERNDL-1266, planned) | people and agents | `archiveAgent`: a subagent leaves the list and stops its work |
 
-A's defaults: Everyone here Read and Send, a share's guests Read, the agents `configure` and `archive`. The maker gets
-every tick. Archiving the session itself is not a tick on A: it is the parent's, like any workspace's (chapter 13). A
-also keeps the session's data in its kind's own store: what people and agents chose, what the worker reported, and the
-session's own folder.
+A's defaults: Everyone here Read and Send, a share's guests Read, the agents `configure` (and `archive`, with
+ERNDL-1266). The maker gets every tick. Archiving the session itself is not a tick on A: it is the parent's, like any
+workspace's (chapter 13). A also keeps the session's data in its kind's own store: what people and agents chose, what
+the worker reported, and the session's own folder.
 
 **Send is every message.** A turn, a steering message while a run goes on and a queued follow-up all need Send, and
 Send includes Read, as an editing tick includes the reading one (chapter 3): nobody writes to agents whose transcripts
-they can't see. Stop includes Read too. Configure changes the session's settings and gives no Read: the agents hold it
-by default to switch their own model or move, and that must not open every session's transcripts to them.
+they can't see. Stop and Configure include Read too. The agents hold Configure by default to switch their own model
+or move; at a session the Agents party is that session's own agents, so no other session's agent reads it.
 
 **A fixed thing.** S's `making` names A as its fixed thing, and A is made in S's own make commit: there is no moment in
 which S exists without A. A is linked in S only, can't be unlinked, moved or linked elsewhere, goes with S, and S has
@@ -127,6 +129,12 @@ worker. Lists don't read A at all: they read the session's row in the things lay
 after its commits (chapter 12).
 The worker's own objects (the transcript, the conversations) stay on the worker and check their caller's ticks on A,
 method by method (Read, Send, Stop).
+
+**The worker keeps its work going.** The session's worker reports what its agents do through `OwnAgent`, one report at
+a time, fenced by the worker's incarnation and a `seq` the server keeps, and stays up while a run goes on or a Durable
+sleep is armed, its own timer waking the sleep. The server starts a worker only when it could have lost it: whenever the
+runner changes (the server's start, a reload of the runner plugin, a wrap over it), one pass starts every session whose
+row says it was working or sleeping, after a sweep deletes what workers of removed sessions left behind.
 
 *Who holds what: S and A on the server, the conversations on the worker, which checks every caller's ticks on A.*
 
@@ -205,7 +213,7 @@ sequenceDiagram
   participant S as Server: things store
   P->>W: makeWorkspace({ kind: "sessions.session", input: { model } })
   W->>X: making: nearest defaults fill location, shared
-  X-->>W: { requires: [Use on This device, model offered], fixed: [Agent { model, location }] }
+  X-->>W: { requires: [Use on This device, model offered], things: [Agent { model, location }, fixed] }
   W->>X: A's making: its row, the session's folder
   W->>W: recheck requires
   rect rgb(255,244,229)
@@ -240,8 +248,8 @@ export const SessionWorkspace = defineWorkspace("sessions.session", {
   defaultTicks: { agents: [MAKE_ANY] },             // capped by each kind's makers: the content kinds
   summary: SessionSummary,                           // what every list shows of a session (chapter 12)
 });
-// Its own view, `transcript.session`, is the transcript plugin's workspacePage registration: the kind declares no view
-// ids (ERNDL-1404, planned).
+// Its own view, `transcript.session`, is the transcript plugin's: `workspaceView` with `kinds: [SessionWorkspace]`, so
+// it is offered on sessions only; the kind declares no view ids (ERNDL-1404, planned).
 ```
 
 ```ts
@@ -253,15 +261,14 @@ export const AgentKind = defineThing("sessions.agent", {
   workspaces: "one",
   input: obj({ model: ModelChoiceOrNull, location: StartLocation }),   // S's resolved start values, from S's `making`
   state: {
-    agents: listOf(AgentInfo),         // main and subagents not archived: name, model, location, run state, ...
-    archivedAgents: listOf(AgentInfo), // the archived subagents: a fold, read only while open
+    conversations: listOf(ConversationInfo),         // main and subagents' not archived: name, model, run state, ...
+    // archivedConversations: listOf(ConversationInfo), the archived subagents': a fold (ERNDL-1266, planned)
     model: ModelChoiceOrNull,          // new top-level conversations start with it
     location: LocationOrNull,          // and work there
-    settings: arr(ConversationSetting),// chosen per conversation: model, location, compaction
+    settings: listOf(ConversationSetting), // chosen per conversation, whole: model, location, compaction
   },
   methods: {
-    more: method(obj({ list: oneOf("agents", "archived") })),
-    archiveAgent: method(obj({ conversation: ConversationKey, archived: bool() })),
+    // archiveAgent: method(obj({ conversation: ConversationKey, archived: bool() })) (ERNDL-1266, planned)
     setModel: method(obj({ conversation: opt(ConversationKey), model: ModelChoiceOrNull })),
     moveLocation: method(obj({ conversation: opt(ConversationKey), location: LocationOrNull })),
     setCompaction: method(obj({ conversation: ConversationKey, compaction: union([CompactionSettings, nul()]) })),
@@ -271,19 +278,21 @@ export const AgentKind = defineThing("sessions.agent", {
     send: { label: m("tickSend"), for: "people", gives: ["read"] },   // Send includes Read
     stop: { label: m("tickStop"), for: "people", gives: ["read"] },   // Stop includes Read
     configure: { label: m("tickConfigure"), for: "all", gives: ["setModel", "moveLocation", "setCompaction"] },
-    archive: { label: m("tickArchiveAgents"), for: "all", gives: ["archiveAgent"] },   // "Archive subagents"
+    // archive: { label: m("tickArchiveAgents"), for: "all", gives: ["archiveAgent"] } (ERNDL-1266, planned)
   },
-  defaultTicks: { everyone: ["read", "send"], agents: ["configure", "archive"], guests: ["read"] },
+  defaultTicks: { everyone: ["read", "send"], agents: ["configure"], guests: ["read"] },   // "archive": ERNDL-1266
 });
 ```
 
 - **A's input is what S resolved:** the model and the start location reach A through S's `making` (below), so A's own
   `making` writes its row with them and makes the session's own folder before the one commit.
-- **`agents` is observed, the rest desired.** `settings`, `model`, `location` are what people and agents chose.
-  `agents` is what the worker last reported, through `OwnAgent`, an object only worker S may hold, fenced so a report
-  from an old worker is refused. A report never writes a setting; the worker follows the settings.
+- **`conversations` is observed, the rest desired.** `settings`, `model`, `location` are what people and agents chose.
+  `conversations` is what the worker last reported, through `OwnAgent`, an object only worker S may hold, fenced so a
+  report from an old worker is refused. A report never writes a setting; the worker follows the settings.
 - **`settings` per conversation:** with `conversation`, `setModel` and `moveLocation` change that conversation (it wins
   over the session's default; `null` location undoes a move); without, the default for new top-level conversations.
+  Like `conversations`, it is a whole list (`self.list` without options on the server, `{ rows }` on the page), sent
+  only while someone follows it.
 - **How the worker follows them:** it makes each conversation's agent in Durable match the settings as they change,
   with Durable's `configure`, which applies from the conversation's next request, also in a run under way. A new
   top-level conversation starts with the default as it is then, so a changed default reaches the conversations made
@@ -291,43 +300,48 @@ export const AgentKind = defineThing("sessions.agent", {
   conversation keeps the one it has. Nothing is resolved at a send; a send waits until the worker has applied the
   current settings.
 
-### `sessions/server.ts`: resolving the input, naming A
+### `sessions/session.ts`, `sessions/agent-thing.ts`: resolving the input, naming A
 
-The sessions plugin's server part, in shape (the resolving follows the tables above):
+The sessions plugin's server part (the resolving follows the tables above):
 
 ```ts
-// excerpt: sessions/server.ts
-// the session workspace kind's hook, in shape: S writes no data of its own
+// excerpt: sessions/session.ts
+// the session workspace kind's hook: S writes no data of its own
 workspaceServer(host, SessionWorkspace, {
-  making: async ({ workspace, parent, input, by }, ctx) => {
-    const resolved = await resolveStart(parent, input, by, ctx);          // nearest defaults as the server, start table
+  making: async ({ parent, input, by }, ctx) => {
+    const defaults = await nearestDefaults(parent, ctx);                  // the nearest defaults, read as the server
+    const model = input.model === undefined ? defaults.model : input.model;   // shared and opensWith likewise
+    const start = await startLocation({ parent, asked: input.location, preset: defaults.location, by }, ctx);
     return {
       // rechecked after this await: the maker's Use (Work for an agent) on the start machine, the model still offered
-      requires: requirements(parent, resolved, by),
-      ...(resolved.shared ? {} : { showsPeople: false }),
-      ...(resolved.opensWith === null ? {} : { view: resolved.opensWith }),
-      fixed: [{ kind: AgentKind, name: "Agent", input: { model: resolved.model, location: resolved.location },
-        without: resolved.shared ? undefined : { everyone: ["read", "send"] } }],
+      requires: model === null ? start.requires : [...start.requires, { kind: "model", workspace: parent, model }],
+      ...(shared ? {} : { showsPeople: false }),
+      ...(opensWith === null ? {} : { view: opensWith }),
+      things: [{ kind: AgentKind, name: "Agent", input: { model, location: start.location }, fixed: true,
+        ...(shared ? {} : { without: { everyone: ["read", "send"] } }) }],
     };
   },
 });
 
+// excerpt: sessions/agent-thing.ts
 // the agent thing's hooks: A owns the session's data
 thingServer(host, AgentKind, {
   implement: agentThing,                                                 // A's members over its own store
   making: async ({ thing, workspace, input }, ctx) =>
     (await ctx.get(AgentStore, {})).insert({ agent: thing, session: workspace, ...input }, ctx),   // row and folder
-  deleted: async (thing, ctx) => (await ctx.get(AgentStore, {})).remove({ agent: thing }, ctx),   // rows, worker data
+  deleted: async (thing, ctx) => (await ctx.get(AgentStore, {})).remove({ agent: thing }, ctx),   // worker data, rows
 });
 ```
 
-- **`fixed`** in `making`'s answer names the things S comes with. Each one's input is checked against its kind's, its
-  kind's `making` runs, then one commit writes S, Anna's rows and A (marked fixed, linked in S only, its default ticks
-  but its `without`). No page, agent or `makeThing` call can make a fixed thing, and none can link it elsewhere, remove
-  or move it (`fixedHereOnly`, `fixedStays`). Its row shows a lock, and its Settings the line the session's
-  `workspacePage` words with `fixedLine` ("Part of this session: it can't be removed, moved or linked elsewhere.").
-- **A workspace kind has one `input`** and no `made`: what `making` resolved reaches A as A's input, never as an answer
-  of its own.
+- **`things`** in `making`'s answer names the things S comes with, A with `fixed: true`. Each one's input is checked
+  against its kind's, its kind's `making` runs, then one commit writes S, Anna's rows and A (marked fixed, linked in S
+  only, its default ticks but its `without`). No page, agent or `makeThing` call can make a fixed thing, and none can
+  link it elsewhere, remove or move it (`fixedHereOnly`, `fixedStays`). Its row shows a lock, and its Settings the line
+  the session's `workspacePage` words with `fixedLine` ("Part of this session: it can't be removed, moved or linked
+  elsewhere.").
+- **A workspace kind has one `input`**, and the make stores none: what `making` resolved reaches A as A's input, never
+  as an answer of its own. The session workspace kind has no `made`: nothing about a session must come after its
+  commit.
 - **`requires`** is checked again after `making`'s await and in the commit, so a Use taken away meanwhile refuses the
   make, and A's `deleted` cleans up after its `making`.
 
@@ -440,38 +454,40 @@ AgentKind })` (A is fixed, the one thing of its kind there) and reads what was c
 appears only with its tick.
 
 ```tsx
-// coding/session-header.tsx: a session's header (model, location, settings) above its transcript.
-// The model and location chips show what was chosen for the main conversation, else the session's default.
+// coding/session-header.tsx: a session's header (location, settings) above its transcript; the model is picked in the
+// composer's footer (`SessionComposer`). The location chip shows what was chosen for the main conversation, else the
+// session's default.
 
 import { useState } from "react";
 import { AgentKind, type Location, MAIN_CONVERSATION, withTicks } from "@earendil-works/p4/v1";
 import {
-  ModelPicker, SettingsButton, useAction, useMessages, useSessionModels, useThing, useThings, useWatch,
+  SettingsButton, useAction, useHeld, useLive, useMessages, useThings, useWatch,
 } from "@earendil-works/p4/v1/web";
 import { LocationPicker } from "./location-picker.tsx";
 import { messages } from "./messages.ts";
 
-/** The session's header: model, location, settings, each with its tick (chapter 12 puts it in the app). */
+/** The session's header: location and settings, each with its tick (chapter 12 puts it in the app). */
 export function SessionHeader({ session }: { session: string }) {
   const agents = useThings(session, { of: AgentKind });
-  const held = useThing(AgentKind, session, agents.kind === "ready" ? agents.rows[0]?.id : undefined);
-  const agent = held.kind === "ready" ? held : undefined;
-  const settings = useWatch(agent?.ref.settings);
-  const sessionModel = useWatch(agent?.ref.model);
-  const sessionLocation = useWatch(agent?.ref.location);
-  const models = useSessionModels(session);
+  // The session's own agent thing: its kind's last row, linked right here (useThing once ERNDL-1484 makes its id
+  // the session's).
+  const nearest = agents.kind === "ready" ? agents.rows.at(-1) : undefined;
+  // The hold names the followed member read below (`settings`; `location` is plain, it always comes).
+  const agent = useLive(
+    useHeld(AgentKind.contract, nearest?.from === null ? { workspace: session, thing: nearest.id } : undefined, {
+      follow: ["settings"],
+    }),
+  );
+  const read = withTicks(agent, "read");
+  const settings = useWatch(read?.settings);                       // a whole list: { rows, moreAfter: false }
+  const sessionLocation = useWatch(read?.location);
   const action = useAction();
-  const main = settings?.find((chosen) => chosen.conversation === MAIN_CONVERSATION);
-  const model = main?.model !== undefined ? main.model : sessionModel;
+  const main = settings?.rows.find((chosen) => chosen.conversation === MAIN_CONVERSATION);
   const location = main?.location !== undefined ? main.location : sessionLocation;
-  const settable = agent && withTicks(agent.ref, "configure");                // absent without Configure
+  const settable = withTicks(agent, "configure");                  // absent without Configure
   return (
     <>
       <header>
-        {models && (
-          <ModelPicker models={models} value={model ?? null}
-            onChange={settable && ((next) => action.run((ctx) => settable.setModel({ conversation: MAIN_CONVERSATION, model: next }, ctx)))} />
-        )}
         {settable && location !== undefined && (
           <LocationChip session={session} value={location}
             onMove={(next) => action.run((ctx) => settable.moveLocation({ conversation: MAIN_CONVERSATION, location: next }, ctx))} />
@@ -501,14 +517,18 @@ function LocationChip({ session, value, onMove }: { session: string; value: Loca
 }
 ```
 
-- **Every hook runs on every render.** `useWatch(agent?.ref.model)` reads `undefined` until A is found.
-- **`ModelPicker` without `onChange` is read-only:** Leo sees which model runs, but has no Configure (`configure`), so
-  no menu.
-- **Below the header, `Transcript { session, conversation }`** draws a conversation with its composer and tool cards
-  (inside the session view, chapter 12). It asks the worker, which checks the viewer's Read, Send and Stop on A for
-  each call: Kim gets the transcript without a composer; Leo gets the composer but no Stop button.
+- **Every hook runs on every render.** `useWatch(read?.location)` reads `undefined` until A is found.
+- **The model is picked in the composer's footer**, not here: `SessionComposer`'s model and thinking pickers read and
+  set the same agent thing (one source); without Configure they show the choice, disabled (Leo).
+- **Below the header, `Transcript { session, conversation }` and `SessionComposer { session, conversation, ref? }`**
+  draw a conversation with its tool cards and, below it, the composer (inside the session view, chapter 12). Both
+  hold the conversation's `TranscriptFeed` on the worker, which admits the viewer by their Read, Send and Stop on A
+  (`admitByAgent`): Kim gets the transcript and no composer (`SessionComposer` renders nothing without Send); Leo gets
+  the composer but no Stop button. The transcript writes no read mark: it reports the newest answer shown
+  (`onShown`), and whoever hosts it writes the mark.
 - **No archive button here:** archiving a session is its parent's Archive, like any workspace's (the Settings view,
-  Super Admin: chapter 13). The worker's work ends with it; an archived session is unreadable until restored.
+  Super Admin: chapter 13). The worker's work freezes with it (Durable closed, the worker stopped) and resumes where it
+  was once the session is restored; an archived session is unreadable until then.
 - **Move waits for a whole location:** `moveLocation` with `null` undoes a conversation's own move (it follows its
   owner again), so the chip never sends the `null` a cleared folder hands up.
 - **The server checks the move:** `moveLocation` checks the caller's Use (or the agents' Work) on the machine and the
@@ -624,15 +644,15 @@ Everyone's Read and Send, in the same commit. Leo isn't present in S: it isn't i
 | API | What it does |
 |---|---|
 | `sessions.session` (`SessionWorkspace`) | the session workspace kind: a leaf with `agent: true`; its one make input ([reference](16-reference.md)) |
-| `sessions.agent` (`AgentKind`) | the agent thing, owning the session's data: Read, Send (includes Read), Stop (includes Read), Configure (`setModel`, `moveLocation`, `setCompaction`), Archive subagents (`archiveAgent`) |
-| `fixed`, `requires`, `showsPeople` in `making`'s answer | the things S comes with, in its own commit; checks redone before the commit; a private session |
+| `sessions.agent` (`AgentKind`) | the agent thing, owning the session's data: Read, Send (includes Read), Stop (includes Read), Configure (`setModel`, `moveLocation`, `setCompaction`; includes Read), Archive subagents (`archiveAgent`) |
+| `things` (`fixed: true`), `requires`, `showsPeople` in `making`'s answer | the things S comes with, in its own commit; checks redone before the commit; a private session |
 | `makeIn(workspace, Kind, args, ctx)` from `useMakeIn()`; `Workspace.makeWorkspace({ kind, name, input })` | the page's make of a thing in any workspace; of a workspace right below one |
 | `useNewSessionModels(workspace)`, `useSessionModels(session)` | the models a new session would get, the models a session's agents get |
 | `useThings(workspace, { of: SessionDefaultsKind })` | the session defaults at and above, nearest last: the last shows what an untouched field becomes (chapter 12) |
 | `ModelPicker { models, value, onChange? }` | picks a `ModelChoice`; read-only without `onChange` |
 | `useThings(session, { of: AgentKind })` | the session's agent thing (its one row) |
 | `MAIN_CONVERSATION`, `conversationKey(id)` | the main conversation's key; a Durable conversation id as the agent thing's key |
-| `Transcript { session, conversation }` | a conversation with its composer and tool cards, checked against the viewer's ticks on A |
+| `Transcript { session, conversation, onShown? }`, `SessionComposer { session, conversation, ref? }` | a conversation with its tool cards; the composer below it (nothing without Send); each checked against the viewer's ticks on A |
 | `session.things(Kind)` | the agent's held things of another kind (its own agent thing) |
 | `toolCard(self, toolName, card)` | a tool's card in the transcript: `describe`, `summary`, `Detail`, ... |
 

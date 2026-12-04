@@ -20,6 +20,8 @@ import {
 	type P4Principal,
 	type Party,
 	partyKey,
+	prefix,
+	replacePrefix,
 	Server,
 	type StoreSelf,
 	sqliteBackend,
@@ -37,6 +39,7 @@ import { type KindsOver, lookupOf } from "../lookup.ts";
 import { catalogOf, type MakeCatalog } from "../makes.ts";
 import type { Mark } from "../marks.ts";
 import { openPeopleTables } from "../people.ts";
+import type { Selection } from "../selection-spec.ts";
 import { Summaries } from "../summaries.ts";
 import type { SummaryDeclaration } from "../summary.ts";
 import {
@@ -45,6 +48,8 @@ import {
 	KindForms,
 	Links,
 	Marks,
+	pathOf,
+	Secrets,
 	Switches,
 	type Tables,
 	Things,
@@ -54,7 +59,6 @@ import {
 } from "../tables.ts";
 import { Plain, WORKSPACE_ITEM, type WorkspaceKind } from "../workspace.ts";
 import { World, type WorldSources } from "../world.ts";
-import type { WorldView } from "../world-view-spec.ts";
 import { BOARD_PLUGIN, Board } from "./kinds.ts";
 
 /**
@@ -68,7 +72,7 @@ export type ProbeKinds = {
 	/** The summaries the kinds declare, by kind. */
 	readonly declared: ReadonlyMap<string, SummaryDeclaration | undefined>;
 	/** The registered World views, by name: a test registers and removes them here, then tells the World. */
-	readonly worldViews: Map<string, TableItem<WorldView>>;
+	readonly selections: Map<string, TableItem<Selection>>;
 };
 
 /**
@@ -87,7 +91,7 @@ function sourcesOf(
 		catalog: () => read.catalog,
 		marks: () => read.marks,
 		summaries,
-		worldViews: () => read.worldViews,
+		selections: () => read.selections,
 		archived,
 	};
 }
@@ -122,7 +126,7 @@ export function probeKinds(more: readonly WorkspaceKind[] = [], marks: readonly 
 			[Board.name, Board.info.summary],
 			...[Plain, ...more].map((kind) => [kind.name, kind.info.summary] as const),
 		]),
-		worldViews: new Map(),
+		selections: new Map(),
 	};
 }
 
@@ -152,6 +156,7 @@ const probeFacet = defineFacet((host) => {
 			things: self.table(Things),
 			workspaces: self.table(Workspaces),
 			links: self.table(Links),
+			secrets: self.table(Secrets),
 			workspaceMembers: self.table(WorkspaceMembers),
 			switches: self.table(Switches),
 			ticks: self.table(TickRows),
@@ -230,7 +235,10 @@ export async function probe(t: TestContext, with_: ProbeKinds = probeKinds()) {
 	const paths = new Map<string, readonly string[]>();
 	const put = {
 		line: (tx: Tx, workspace: string, parent = "", more: { kind?: string; showsPeople?: boolean } = {}) => {
-			const path = [...(paths.get(parent) ?? []), workspace];
+			// Its parent's path as stored (a move rewrites it), else as put in this same write.
+			const stored = caches.workspaces.get({ workspace: parent })?.pathText;
+			const above = stored === undefined ? undefined : pathOf(stored);
+			const path = [...(above ?? paths.get(parent) ?? []), workspace];
 			paths.set(workspace, path);
 			tx.put(tables.workspaces, {
 				workspace,
@@ -244,7 +252,6 @@ export async function probe(t: TestContext, with_: ProbeKinds = probeKinds()) {
 				parent,
 				showsThings: true,
 				showsPeople: more.showsPeople ?? true,
-				path,
 				archivedAt: 0,
 				pathText: path.map((id) => `${id}/`).join(""),
 				...NO_FACTS,
@@ -284,6 +291,17 @@ export async function probe(t: TestContext, with_: ProbeKinds = probeKinds()) {
 				source: by,
 				sourceKey: "plugin/test",
 			});
+		},
+		/** Moves `workspace` to right below `to` as the store's move writes it: its parent, and every path text below. */
+		move: (tx: Tx, workspace: string, to: string) => {
+			const from = caches.workspaces.get({ workspace })!.pathText;
+			const into = `${caches.workspaces.get({ workspace: to })!.pathText}${workspace}/`;
+			tx.update(tables.workspaces, { workspace }, { parent: to });
+			tx.updateWhere(
+				tables.workspaces,
+				(w) => prefix(w.pathText, from),
+				(w) => ({ pathText: replacePrefix(w.pathText, from, into) }),
+			);
 		},
 	};
 	const count = (name: string) =>

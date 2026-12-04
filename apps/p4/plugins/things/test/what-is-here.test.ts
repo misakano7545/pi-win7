@@ -1,15 +1,17 @@
-// What is here (`what-is-here.tsx`) in a browser on the real store, at the desktop's and the phone's widths: a
-// Hide holder gets the rows here (a bare one where they aren't let in), then from above with their Hide switches (a
-// switch turned off writes it, and the row joins the hidden ones) and the hidden ones folded, the default "Show things
-// from above" (it writes `setShowsThings`, and the switch follows `info.showsThings`); a reader with no management tick
-// gets the rows and no switch, no default, no Add; a Manage ticks holder's bare row opens its Share dialog; a let-in
-// row's name opens it through the view host; "More" pages. Skipped without `P4_BROWSER_TESTS=1` and `CHROMIUM_BIN`.
+// What is here (`what-is-here.tsx`) in a browser on the real store, at the desktop's and the phone's widths: a Hide
+// holder gets the rows here (a bare one where they aren't let in), then from above with their Hide switches (a switch
+// turned off writes it, and the row joins the hidden ones) and the hidden ones folded, the default "Show things from
+// above" (it writes `setShowsThings`, and the switch follows `info.showsThings`); a reader with no management tick gets
+// the rows and no switch, no default, no Add; a Manage ticks holder's bare row opens its Share dialog; a let-in row's
+// name opens it through the view host; every row at once, by name; rows that arrive open no registry read of their own.
+// Skipped without `P4_BROWSER_TESTS=1` and `CHROMIUM_BIN`.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { BROWSER_SKIP, DESKTOP, PHONE } from "@earendil-works/p4/v1/testing";
 import { eventually } from "../../../test/until.ts";
 import { onEveryPage, type PageWorld, pageWorld } from "./page-world.ts";
+import { paging, pathTo } from "./test-app-page.ts";
 
 /** Plan made in Team and Groceries in Pi (coming down to Team). */
 async function planAndGroceries(w: PageWorld): Promise<{ plan: string; groceries: string }> {
@@ -68,7 +70,7 @@ describe("What is here", { skip: BROWSER_SKIP }, () => {
 			const { groceries } = await planAndGroceries(w);
 			await w.probe("what");
 			await w.shows(
-				`[data-things-what-is-here][data-things-held] [data-things-row="${groceries}"] [data-things-from="aboveUnnamed"]`,
+				`[data-things-what-is-here][data-things-held] [data-things-row="${groceries}"] [data-things-from="above"]`,
 			);
 			assert.ok(await w.gone("[data-things-hide]"));
 			assert.ok(await w.gone("[data-things-shows-things]"));
@@ -78,7 +80,7 @@ describe("What is here", { skip: BROWSER_SKIP }, () => {
 		}
 	});
 
-	it("a bare row opens its Share dialog for a Manage ticks holder; a let-in row's name opens it; More pages", async () => {
+	it("a bare row opens its Share dialog for a Manage ticks holder; a let-in row's name opens it; every row at once", async () => {
 		const w = await pageWorld({ ticks: ["manageTicks"] });
 		try {
 			const bare = await w.thing("A tools", { without: { everyone: "all" } });
@@ -86,25 +88,45 @@ describe("What is here", { skip: BROWSER_SKIP }, () => {
 			for (let i = 0; i < 55; i++) notes.push(await w.thing(`Note ${String(i).padStart(2, "0")}`));
 			await w.probe("what");
 			await w.shows(`[data-things-row="${bare}"][data-things-bare]`);
-			assert.equal(
-				await w.page.browser.evaluate(
-					`document.querySelectorAll("[data-things-rows=here] [data-things-row]").length`,
-				),
-				50,
-			);
-			await w.page.browser.click(`[data-things-more="here"]`);
+			// Whole: the 56 rows at once, by name, no More.
 			await w.page.browser.wait(
 				`document.querySelectorAll("[data-things-rows=here] [data-things-row]").length === 56`,
+			);
+			assert.ok(await w.gone(`[data-things-more="here"]`));
+			assert.equal(
+				await w.page.browser.evaluate(
+					`document.querySelector("[data-things-rows=here] [data-things-row]").getAttribute("data-things-row")`,
+				),
+				bare,
 			);
 			await w.page.browser.click(`[data-things-open="${bare}"]`);
 			await w.shows(`[data-things-manage="share"]`);
 			await w.page.browser.back();
 			await w.page.browser.wait(`document.querySelector("[data-things-manage]") === null`);
 			await w.page.browser.click(`[data-things-open="${notes[0]}"]`);
-			await w.page.browser.wait(`location.pathname === "/w/${w.team}/t/${notes[0]}"`);
+			await w.page.browser.wait(`location.pathname === "/w/${w.pi}/${w.team}/t/${notes[0]}"`);
 		} finally {
 			await w.close();
 		}
+	});
+});
+
+describe("What is here's cost", { skip: BROWSER_SKIP }, () => {
+	// Astra, round 1, should 5: each row read the view registries itself, two subscriptions per row for a later click.
+	it("rows that arrive open no registry read of their own", async () => {
+		await paging("anna", async (page, { pi, A }, writes) => {
+			const first = await writes.thing("First", { workspace: A });
+			await page.open(pathTo([pi, A], "/settings"));
+			const visible = (id: string) =>
+				page.browser.wait(`document.querySelector('[data-things-open="${id}"]') !== null`);
+			await visible(first);
+			const reads = () => page.browser.evaluate<Record<string, number>>("window.registryReads");
+			const before = await reads();
+			for (const name of ["Second", "Third", "Fourth"]) await visible(await writes.thing(name, { workspace: A }));
+			const after = await reads();
+			const added = (name: string) => (after[name] ?? 0) - (before[name] ?? 0);
+			assert.deepEqual([added("things.interface-views"), added("things.pages")], [0, 0]);
+		});
 	});
 });
 

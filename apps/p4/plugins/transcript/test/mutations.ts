@@ -1,7 +1,7 @@
-// The mutation check (testing.md rule 9; `test/mutate.ts`) for the transcript's rules (ERNDL-1267): images as
-// references, the rows' identity cache, the live slices notified per key once per frame, the
-// open block's lex, the DOM bound, anchoring by hand, the kept heights' bound, a row leaving the DOM unobserved,
-// following only the reader's input, and rows memoized; who sent a message (ERNDL-1485).
+// The mutation check (testing.md rule 12; `test/mutate.ts`) for the transcript's rules (ERNDL-1267): the rows' identity
+// cache, the live slices notified per key once per frame, the open block's lex, the DOM bound, anchoring by hand, the
+// kept heights' bound, a row leaving the DOM unobserved, following only the reader's input, the end holding only
+// measured room, and rows memoized; who sent a message (ERNDL-1485). `AgentConversation`'s rules (images as references, who sends) are the sessions plugin's.
 // Run by hand (through `heavy.sh test`; the page rules with `P4_BROWSER_TESTS=1` and `CHROMIUM_BIN`), not by `npm
 // test`:   node --conditions=source --disable-warning=ExperimentalWarning plugins/transcript/test/mutations.ts
 
@@ -12,13 +12,6 @@ const PAGE = [`${T}/test/transcript-view.test.ts`];
 
 /** The mutations, one per rule. */
 const MUTATIONS: readonly Mutation[] = [
-	{
-		rule: "an entry with images is sent with references, never its bytes",
-		file: `${T}/image-references.ts`,
-		find: "if (!images && entry.edits === undefined) return entry as unknown as JsonValue;",
-		replace: "return entry as unknown as JsonValue;",
-		tests: [`${T}/test/image-references.test.ts`],
-	},
 	{
 		rule: "an unchanged row is the same object (the row cache)",
 		file: `${T}/row-cache.ts`,
@@ -148,6 +141,14 @@ const MUTATIONS: readonly Mutation[] = [
 		fails: "frames short of the end",
 	},
 	{
+		rule: "the end holds only measured room while the agent writes (never a new row's estimate)",
+		file: `${T}/list/virtual-list.tsx`,
+		find: "\tif (!props.holding) s.held = 0;\n",
+		replace: "\ts.held = props.holding ? Math.max(s.held, total) : 0;\n",
+		tests: PAGE,
+		fails: "no room held below the rows",
+	},
+	{
 		rule: "a pick shows only over the choices it was made over",
 		file: `${T}/model-choice.ts`,
 		find: "return pending?.over.some((each) => sameChoice(saved, each)) ? pending : undefined;",
@@ -160,34 +161,6 @@ const MUTATIONS: readonly Mutation[] = [
 		find: 'thinking: current?.thinking ?? "medium" };',
 		replace: 'thinking: "medium" };',
 		tests: [`${T}/test/model-choice.test.ts`],
-	},
-	{
-		rule: "a pick waits for the writes before it",
-		file: `${T}/write-order.ts`,
-		find: "const answered = this.#tail.then(write);",
-		replace: "const answered = write();",
-		tests: [`${T}/test/write-order.test.ts`],
-	},
-	{
-		rule: "a pick waits for every send still out",
-		file: `${T}/write-order.ts`,
-		find: "this.#tail = Promise.all([this.#tail, answered.catch(() => undefined)]).then(() => undefined);",
-		replace: "this.#tail = answered.catch(() => undefined);",
-		tests: [`${T}/test/write-order.test.ts`],
-	},
-	{
-		rule: "a send waits for the pick before it",
-		file: `${T}/write-order.ts`,
-		find: "const answered = this.#after(this.#pick).then(submit);",
-		replace: "const answered = this.#after(undefined).then(submit);",
-		tests: [`${T}/test/write-order.test.ts`],
-	},
-	{
-		rule: "a send behind a refused pick is refused with it",
-		file: `${T}/write-order.ts`,
-		find: 'if (outcome.kind === "refused") throw new PickRefused(outcome.error, pick.by);',
-		replace: "",
-		tests: [`${T}/test/write-order.test.ts`],
 	},
 	{
 		rule: "refused sends come back in the order they were sent",
@@ -320,27 +293,6 @@ const MUTATIONS: readonly Mutation[] = [
 		find: 'let uncarded = calls.filter((call) => call.kind === "result").length;',
 		replace: "let uncarded = 0;",
 		tests: [`${T}/test/cards.test.ts`],
-	},
-	{
-		rule: "a queued write goes out as its id and mode",
-		file: `${T}/image-references.ts`,
-		find: '(item.mode === "write" ? { id: item.id, mode: item.mode } : shownQueued(item))',
-		replace: "shownQueued(item)",
-		tests: [`${T}/test/image-references.test.ts`],
-	},
-	{
-		rule: "a view with the same entries reuses their mapping",
-		file: `${T}/image-references.ts`,
-		find: "if (view.entries !== lastEntries) {",
-		replace: "if (true) {",
-		tests: [`${T}/test/image-references.test.ts`],
-	},
-	{
-		rule: "fill bytes before a JPEG marker are skipped",
-		file: `${T}/image-size.ts`,
-		find: "\t\twhile (bytes.at(offset + 1) === 0xff) offset++;\n",
-		replace: "",
-		tests: [`${T}/test/image-size.test.ts`],
 	},
 	{
 		rule: "a row's failure is no alert",
@@ -519,32 +471,6 @@ const MUTATIONS: readonly Mutation[] = [
 		replace: "",
 		tests: PAGE,
 		fails: "a note at the end of each sender's run",
-	},
-	{
-		rule: "ERNDL-1485: a send's author is its admitted person; a request id each sender's own",
-		file: `${T}/worker.ts`,
-		// biome-ignore lint/suspicious/noTemplateCurlyInString: the source text searched for, a template literal there.
-		find: "requestId: `transcript:${author.id}:${requestId}`",
-		// biome-ignore lint/suspicious/noTemplateCurlyInString: the source text put in place, a template literal there.
-		replace: "requestId: `transcript:${requestId}`",
-		tests: [`${T}/test/worker.test.ts`],
-		fails: "one input per sender",
-	},
-	{
-		rule: "ERNDL-1485: the session's own worker and the server send nothing through the feed",
-		file: `${T}/worker.ts`,
-		find: 'if (principal?.kind !== "person") throw forbidden(',
-		replace: "if (false) throw forbidden(",
-		tests: [`${T}/test/worker.test.ts`],
-		fails: "a worker refused",
-	},
-	{
-		rule: "ERNDL-1485: a send's author is the call's own caller, not the person the shared feed was made for",
-		file: `${T}/worker.ts`,
-		find: "const author = authorOf(ctx.principal);",
-		replace: "const author = authorOf(_principal);",
-		tests: [`${T}/test/worker.test.ts`],
-		fails: "the desktop sign-in's name",
 	},
 	{
 		rule: "ERNDL-1485: the senders change only with the reader or the people's rows (no message renders per entry)",

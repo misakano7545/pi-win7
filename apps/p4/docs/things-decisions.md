@@ -1,14 +1,14 @@
 # Things, workspaces and access: decisions
 
-The decisions behind the target API (`target-api.md`), items 1 to 218, newest last, with who decided and why. Later
-items win over earlier ones; `target-api.md` states the result and wins where an old item differs. Items marked
+The decisions behind the target API ([`target-api.md`](target-api.md)), items 1 to 218, newest last, with who decided
+and why. Later items win over earlier ones; `target-api.md` states the result and wins where an old item differs. Items marked
 RECOMMENDED or "main session, reversible" were decided without Mario and stand unless he overturns them. References to
 review notes and scratch files of the time are kept as names only; those files are not in the repo.
 
 The items are records of their time and keep its names: the app was p3 until p4 was built from its base ([ERNDL-1295 p4
 skeleton: apps/p4 from p3's base](https://linear.app/earendil/issue/ERNDL-1295), 2026-11-30), so they say `p3`,
-`@earendil-works/p3/v1`, `P3Principal`, `p3.*` tokens and `apps/p3/...` paths where p4's names (`names.md`,
-`target-api.md`) now apply; p3's own docs and history stay in `apps/p3/docs/`.
+`@earendil-works/p3/v1`, `P3Principal`, `p3.*` tokens and `apps/p3/...` paths where p4's names
+([`names.md`](names.md), [`target-api.md`](target-api.md)) now apply. Read an item by its number, never the file whole.
 
 # Decisions and directions of 2026-11-24 (with Mario, Armin in the morning)
 
@@ -1392,7 +1392,9 @@ problem and recommendation.
      contract per workspace kind (every holder would resolve a kind first).
 
 186. DECIDED (main session, 2026-12-01; plan of the presence, people and tick rules item, Mario's 147, 163 and 182
-     applied; its review round 1): **one cell is its manual row; invites and the Guests group.**
+     applied; its review round 1): **one cell is its manual row; invites and the Guests group.** Its Guests group part
+     ("never rows of its own", the store refusing a row naming it) and its redemption refusals are amended by 220 and
+     221.
      - **A cell write sets the manual source's row only** (`Workspace.setTick`): the cell's rows of other sources (the
        maker's, a kind's defaults, a share's later) stay and count as routes, so a ✕ beside a maker's ✓ withholds and
        clearing it gives again. Who clicked is not stored (`manual`, item 182); no cleanup takes the row back. Rejected:
@@ -1518,9 +1520,9 @@ problem and recommendation.
 193. DECIDED (Mario, 2026-12-02: "isn't that 'a tick gives another tick' functionality general ... so granted gives
      the set of actually granted state/events/methods/flags?"): **every answer the things layer hands out lists the
      ticks given and every tick they give.** Problem: Chord's `granted` is already that closure, but an answer read as
-     data (`things.answerOf`, `givesTo`, `Gives`, `SessionAgent`) listed only the ticks given directly, so a worker
+     data (`things.answerOf`, `givesTo`, `Gives`, `SessionAccess`) listed only the ticks given directly, so a worker
      checking `answer.ticks.includes("read")` refused a notes Write holder, whom Write gives Read (item 190). Options:
-     close only the answers some reader needs (the Agents party's, then `SessionAgent`'s: one list per reader that
+     close only the answers some reader needs (the Agents party's, then `SessionAccess`'s: one list per reader that
      drifts), or close every answer once in the rules (the kind's tick graph, computed once per kind). Taken: every
      answer closed where it is made, the owner's, a guest's and the agents' alike; admission is unchanged (Chord closing
      a closed set changes nothing). A guest's ticks are the kind's `guests` defaults capped by what Everyone has in
@@ -1608,7 +1610,7 @@ builds it.
      `behind`, the holding per part and binding).
      - **One plugin owns the session:** the agent kind is `sessions.agent`, declared and served by the sessions plugin
        beside the session workspace kind, the session defaults, the store, the facts, the start pass and the sweep; it
-       also serves the base's `SessionAgent`. Rejected: `harness.agent` with a server facet in the harness plugin
+       also serves the base's `SessionAccess`. Rejected: `harness.agent` with a server facet in the harness plugin
        writing another plugin's kind's facts.
      - **Its own store:** the kind's tables, keyed by thing with the session as an indexed column, hold what people and
        agents chose (model, location, per-conversation settings), what the worker reported (run states, conversations,
@@ -1975,7 +1977,7 @@ builds it.
 ## The agent thing built (ERNDL-1250, 2026-12-03)
 
 209. DECIDED (the main session, reversible; built with [ERNDL-1250 p4: The agent thing and
-     SessionAgent](https://linear.app/earendil/issue/ERNDL-1250), item 196's design): **how the session's work is kept
+     SessionAccess](https://linear.app/earendil/issue/ERNDL-1250), item 196's design): **how the session's work is kept
      going without a waker, how reports stay ordered, and how the worker holds what its agent is given.**
      - **A start pass per change of the runner the route uses:** a runner appearing (the server's start, a reload of
        the runner plugin) or a wrap over it changing runs one pass: the sweep, then every session whose agent thing's
@@ -2110,9 +2112,21 @@ builds it.
      `FileVaultKind` keeps its one declaration, so the things layer creates its one thing fixed in Pi under 212: nobody,
      server code included, removes, deletes, moves or links it elsewhere. Every secret uses that vault; the MVP has no
      nearest-vault choice, per-workspace or per-person vault, override, reservation against vault removal, or
-     "vault in use" refusal. `VaultV1` stays the marker interface for the built-in key-custodian role, not an extension
-     mechanism in the MVP. Multiple, removable, pluggable, workspace-specific and per-person vaults require a later
-     decision.
+     "vault in use" refusal.
+     - `VaultV1` marks the built-in key-custodian role; it is not a public extension mechanism. Secrets resolves the
+       fixed file vault and its custodian directly. There is no backend registry, and another implementing kind is not
+       eligible for writes.
+     - The file vault keeps versioned encryption keys only. Secrets owns authenticated ciphertext, key references,
+       nonces, tags and revisions in its private Chord store; Things owns only the ordinary Thing, fixed vault,
+       token hash and encrypted-value reference.
+     - `put` persists writer-fenced pending Things metadata, writes provisional ciphertext, then promotes the exact
+       reservation while its ordinary Thing remains eligible. Startup fences stale writers, settles pending writes and
+       removes encrypted rows with no committed Things record.
+     - Provider credential replacement is separately fenced by persisted safe metadata. An ambiguous result is settled
+       from Secrets' current revision or retained for startup; it never copies the credential into Provider metadata.
+     - Future custody is a single active-vault migration problem, not workspace routing. Key transfer, re-encryption,
+       recovery and retirement are deferred to [ERNDL-1521 Pluggable secret vaults: one active vault, key transfer and
+       migration](https://linear.app/earendil/issue/ERNDL-1521).
 
 
 ## The transcript built (ERNDL-1267, 2026-12-03)
@@ -2120,12 +2134,12 @@ builds it.
 214. DECIDED (the main session on the plan of [ERNDL-1267 Transcript](https://linear.app/earendil/issue/ERNDL-1267),
      Mario's ask that the transcript perform, taking p2's and Max roam's lessons): **what the transcript's rows, live
      state and list promise.**
-     - **The worker serves a conversation once:** `TranscriptFeed { session, conversation }` is admitted by the caller's
-       answer on the agent thing (`admitByAgent`; its ticks named like A's: `read`, `send`, `stop`, giving `view`,
-       `entries`, `image`; `submit`; `abort`, since a tick is never a member's name); one local object per conversation
-       follows Durable's view across the harnesses (Chord's follow over a changing source) for every reader, and maps it
-       once to images as references (an unchanged entry stays the same object). Rejected: an HTTP route for image bytes
-       (a second access path to check).
+     - **The worker serves a conversation once:** `AgentConversation { session, conversation }` is admitted by the
+       caller's answer on the agent thing (`admitBySessionAccess`; its ticks named like A's: `read`, `send`, `stop`,
+       giving `view`, `entries`, `image`; `submit`; `abort`, since a tick is never a member's name); one local object
+       per conversation follows Durable's view across the harnesses (Chord's follow over a changing source) for every
+       reader, and maps it once to images as references (an unchanged entry stays the same object). Rejected: an HTTP
+       route for image bytes (a second access path to check).
      - **Committed rows only per commit:** the page merges every view into Durable's `ConversationTranscript` (a value
        adding no entry keeps the items array) and builds rows only when the items change; each row comes from an
        identity cache (its inputs compared by identity), so an unchanged row is the same object and its memoized
@@ -2267,7 +2281,7 @@ builds it.
        Readers never parse it: the author from the entry, the said text from the parts after the block, by position.
      - **Names at send time:** a person's as the sign-in that sends recorded it (`principal.name` of the call's own
        caller, not of the person's shared feed object): a rename reaches the model's blocks from their next sign-in,
-       accepted; rejected: `SessionAgent` carrying the current name (a base change) and
+       accepted; rejected: `SessionAccess` carrying the current name (a base change) and
        the worker following the people list (a whole list per worker). The page draws the stored name at once and
        refines a person's live by id from the session's people list, held once per page; no visibility check on a line.
      - **Who writes:** the transcript's Send its admitted person, the request id that person's own; the session's own
@@ -2278,3 +2292,77 @@ builds it.
      - **The page:** the reader's own message at the end side named "You" with the status room; anyone else's at the
        start side under `SenderLine`; one "Queued" note per run of one sender queued the same way.
 
+## The owners in the people lists (ERNDL-1524, 2026-12-04)
+
+219. DECIDED (Mario: "members should see who the owners are", "owners need to be listed for everyone"; the main session
+     on the plan of [ERNDL-1524 Members see who the owners are: the owners in People lists](https://linear.app/earendil/issue/ERNDL-1524)):
+     **every people list shows every owner, marked.** An owner is no party (target §3: their access is a route of its
+     own), so no member row named them and a member could not read who owns the Pi: `Person` is the person's and the
+     owners' only.
+     - **A field, not a party kind:** `PartyRow.owner`, true on a person row whose person has the owner flag. An owner
+       also put in somewhere stays one row per key; a party kind would be a party no grant can name.
+     - **From Pi, never hidden, for every reader:** the owner route is Pi-wide, so the row comes from Pi (`from: null`
+       in Pi's own list) whatever member rows or switches name them, and a guest, who sees no other member, sees the
+       owners too. The page offers no Take out or switch on it; an owner's own member row is no longer taken out from Who
+       is here (it gives nothing while they are an owner).
+     - **Cost:** the owners come from the persons cache's owner index (a few), added after the present keys; an owner
+       made, gone or turned is patched by key into every people list, as a session made or gone is. `Locate` reuses the
+       rule, so an owner's name opens their page for every reader of the list.
+     - **No move loss:** a move's report never lists an owner as losing presence, and keeps its party row without
+       `owner` (its wire is `Workspace`'s and the store's, whose versions stay).
+     - **Wire versions:** `PeopleList`, `Locate` and their sources moved to version 2 (rows carry `owner`); nothing
+       stored changed (the owners' index is the persons cache's, over the table's own `by_owner`).
+     - **The Owner mark is the pages' headers'** (the person page from the row, `/me` from `Me`), no longer
+       `PersonDetails`' chip, so no page says Owner twice.
+
+## The newcomer names themself (ERNDL-1502, 2026-12-04)
+
+220. DECIDED (Mario, 2026-12-03, agreed: "the invitee picks their name"; the main session on the build of [ERNDL-1502
+     Invites and guests](https://linear.app/earendil/issue/ERNDL-1502)): **an invite carries the inviter's note; the
+     newcomer types their own name.** Amends 186's redemption.
+     - **The note:** `Workspace.invite({ note? })`, optional, 1 to 200 characters ("for Leo"), stored on the link; the
+       dialog labels the made link with it. It names no one: no list of open links shows it yet (a list with revoke is
+       its own item). Rejected: the inviter naming the person (whoever joins is named as the inviter guessed, and
+       renames themself only later).
+     - **The redemption asks first:** `redeemInvite` without a person and without a name answers `asks` with the note,
+       after the same checks as a redemption (the maker's Manage people, the group's manager and subtree, the Guests
+       group put in, expiry), writing nothing, so a link that can't work says so before anyone types. With a name, the
+       person is made with it. A one-use link already marked with its new person answers that person again, asked or
+       named (the retry after a failed sign-in), so a second name never makes a second person. A signed-in browser is
+       never asked: it joins as the person it is.
+     - **The trust boundary is the invite route:** the posted name must be a text, 1 to 200 characters once trimmed,
+       else 400 and nothing written; the store's schema bounds it again.
+     - **The link page stays plain HTML** (it runs before any sign-in, without the page's bundle; the CSP allows
+       stylesheets from the origin only): its name form links the page's own stylesheets (Inter, the brand's tokens)
+       and a stylesheet the sign-in plugin serves beside each provider's page (`link.css`), setting it in Elanor's
+       tokens as Elanor's Field, Input and primary Button do. Rejected: drawing the link page through the React page
+       (a base change for one form).
+     - **The table moved to version 2** (`things.invites`, `name` renamed `note`): an old link's name reads as its note.
+
+## The Guests group's rows and honest refusals (ERNDL-1502, 2026-12-04)
+
+221. DECIDED (Mario, 2026-12-03: "i expect to be able to set the ticks of a guest group capped to everyone here"; the
+     main session: the Take out trap and the refusals with it; the main session on the plan of [ERNDL-1502 Invites and
+     guests](https://linear.app/earendil/issue/ERNDL-1502)): **a workspace's Guests group has tick rows, capped by
+     Everyone here; no Take out trap; a refused link says why.** Amends 186 ("never rows of its own").
+     - **The route:** for each Guests group a person counts through there, the group's given rows plus the kind's
+       `guests` defaults less the ticks withheld on the group's row at or below the link; each tick counts only where
+       Everyone here has it in effect (the cap 186 already had). The same for a workspace's own ticks and its Make
+       ticks. A ✕ on the Guests row takes a default away though a default is no row (the rules keep what is withheld
+       on a group's row per group). Rejected: writing the defaults as rows (the group is made at the first guest, long
+       after the links, and a Guests group from above reaches things linked anywhere below).
+     - **The store** writes rows naming a Guests group like any group's (its subtree rule kept); Who may's Guests line
+       offers no ✓ the cap would make ineffective and draws one with its reason, as under the Agents veto.
+     - **No trap:** Who is here marks the Guests row and asks before Take out, naming how many guests go; a guest link
+       is refused while Guests is out, and the dialog offers `Workspace.putGuestsBack` and then the link. Rejected:
+       a guests state on `Workspace` for a proactive notice (World work for one dialog).
+     - **Refusals name their reason** (`invalid`, `expired`, `gone`, `inviter`, `guestsOut`, `groupGone`) to whoever
+       holds the link's secret; an expired link stays until the sweep so it keeps saying "expired". Used up and never
+       valid stay one reason: a spent link leaves no row. A link into a workspace gone (removed, or archived) is
+       cleared at its first visit, so a second says `invalid` (accepted).
+     - **Only the workspace's own Guests group** is marked in Who is here and asks before Take out (`PartyRow.guests`):
+       another workspace's Guests group put in here carries no guest link of this workspace's. The confirm counts its
+       members and says that anyone here only through it loses access; Take out waits for that count.
+     - **The wire moves with it:** `Workspace` goes to version 2 as an `evolve` of 1 (`putGuestsBack`, given by Manage
+       people), so a workspace's tick rows written at 1 keep reading through its history; the store's contract to 5;
+       the people lists and `Locate` to 3 (`guests` on a row; a move's report keeps its row without it).

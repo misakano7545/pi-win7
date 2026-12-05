@@ -2,7 +2,8 @@
 // coding tools an agent holds (real references, held as the session's worker on a server with the things plugin,
 // `kindServer`): nothing held gives nothing; each tick gives exactly Durable's tool of its name, all four by default,
 // each `direct`, with Durable's fields unchanged and no `scope`; a tick withheld drops only its tool; a tick taken
-// back after the offer refuses the call at `execute`, and so does a reference denied or ended since.
+// back after the offer refuses the call at `execute`, and so does a reference denied or ended since; a call on a
+// reference loading again waits until it settles and runs only if it is live and granted then.
 
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
@@ -10,7 +11,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { type Ctx, BACKGROUND_CONTEXT as context, type P4Principal, until } from "@earendil-works/p4/v1";
+import {
+	type Ctx,
+	BACKGROUND_CONTEXT as context,
+	type P4Principal,
+	until,
+	withAbortSignal,
+} from "@earendil-works/p4/v1";
 import {
 	createCodingTools,
 	type HarnessPart,
@@ -133,20 +140,81 @@ describe("the coding tools' harness part", () => {
 		});
 	});
 
-	it("refuses every call once the agent is no longer let in on the thing", async () => {
+	it("refuses every call once the agent is no longer let in on the thing, whose last grant it keeps", async () => {
+		const tools = await n.thingIn(n.pi);
+		await giving([tools], async (part, ctx, [held]) => {
+			// Write is taken back last: the grant the denied reference keeps (its last state) still has it.
+			for (const tick of ALL) await n.tick(n.pi, tools, AGENT_PARTY, tick, false);
+			await until(held!.ref.state, (state) => state.kind === "failed", within("the agent denied", ctx));
+			assert.ok(held!.ref.granted.has("write"));
+			await assert.rejects(run(part, "write", { path: "a.txt", content: "x" }), /write is no longer given here/);
+			await assert.rejects(readFile(join(folder, "a.txt")), { code: "ENOENT" });
+		});
+	});
+
+	it("waits out a reload of a denied thing (loading) and refuses the call: its last grant never runs a tool", async () => {
 		const tools = await n.thingIn(n.pi);
 		await giving([tools], async (part, ctx, [held]) => {
 			for (const tick of ALL) await n.tick(n.pi, tools, AGENT_PARTY, tick, false);
 			await until(held!.ref.state, (state) => state.kind === "failed", within("the agent denied", ctx));
-			await assert.rejects(run(part, "read", { path: "x" }), /read is no longer given here/);
+			const loading = until(held!.ref.state, (state) => state.kind === "loading", within("the reload", ctx));
+			const reloaded = n.reload();
+			await loading;
+			const writing = run(part, "write", { path: "a.txt", content: "x" });
+			await assert.rejects(writing, /write is no longer given here/);
+			await reloaded;
+			await assert.rejects(readFile(join(folder, "a.txt")), { code: "ENOENT" });
 		});
 	});
+
+	it("waits out a reload of a live thing (loading) and runs the call once it is live again", async () => {
+		const tools = await n.thingIn(n.pi);
+		await giving([tools], async (part, ctx, [held]) => {
+			const loading = until(held!.ref.state, (state) => state.kind === "loading", within("the reload", ctx));
+			const reloaded = n.reload();
+			await loading;
+			await run(part, "write", { path: "a.txt", content: "x" });
+			assert.equal(held!.ref.state.value.kind, "live");
+			assert.equal(await readFile(join(folder, "a.txt"), "utf8"), "x");
+			await reloaded;
+		});
+	});
+
+	// Astra, round 1: a call waiting out `loading` ends with its caller's cancellation, or refused with its reference.
+	for (const why of ["aborted", "ended"] as const) {
+		it(`stops a call waiting on a loading reference when ${why}, running nothing`, async () => {
+			const tools = await n.thingIn(n.pi);
+			await giving([tools], async (part, ctx, [held]) => {
+				const controller = new AbortController();
+				const canceled = new Error("caller canceled");
+				const loading = until(held!.ref.state, (state) => state.kind === "loading", within("the reload", ctx));
+				const reloaded = n.reload();
+				await loading;
+				const api = { env: new NodeExecutionEnv({ cwd: folder }), diagnostic: () => {}, output: () => {} };
+				const args = { path: "marker", content: "x" };
+				const writing = toolOf(part, "write").execute(
+					args as never,
+					api as never,
+					withAbortSignal(controller.signal, context),
+				);
+				if (why === "aborted") controller.abort(canceled);
+				else held!.ref.release();
+				await assert.rejects(
+					writing,
+					why === "aborted" ? (error: unknown) => error === canceled : /no longer given/,
+				);
+				await reloaded;
+				await assert.rejects(readFile(join(folder, "marker")), { code: "ENOENT" });
+			});
+		});
+	}
 
 	it("refuses a call once the holding let the thing go, its reference ended", async () => {
 		const tools = await n.thingIn(n.pi);
 		// `giving` releases its references when `fn` returns: the part's tools outlive them, as a call the model emitted
 		// before the holding let the thing go does. Astra's reproduction, review round 1.
 		const part = await giving([tools], async (given) => given);
-		await assert.rejects(run(part, "read", { path: "x" }), /read is no longer given here/);
+		await assert.rejects(run(part, "write", { path: "a.txt", content: "x" }), /write is no longer given here/);
+		await assert.rejects(readFile(join(folder, "a.txt")), { code: "ENOENT" });
 	});
 });

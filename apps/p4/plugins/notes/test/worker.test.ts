@@ -1,4 +1,4 @@
-// The notes kind's harness part (target §6, §24; tutorial chapters 2-3), as the worker facet contributes it to
+// The notes kind's harness part (target §6, §24), as the worker facet contributes it to
 // `things.harness-parts`, given the notebooks an agent holds (real references, held as the session's worker on a server
 // with the things plugin, `kindServer`): `notes_list` while it holds one, `notes_read` while one gives Read (Write
 // includes it, so a ✕ on Read alone takes nothing), `notes_write` while one gives Write, in the namespace `notes`;
@@ -164,8 +164,9 @@ describe("the notes kind's harness part", () => {
 		await n.tick(s1, log, AGENT_PARTY, "write", false);
 		await giving([log], async (part, ctx, [held]) => {
 			await n.tick(s1, log, AGENT_PARTY, "read", false);
-			await until(held!.ref.state, () => held!.ref.page === undefined, within("Read taken back", ctx));
-			await assert.rejects(reader(part, log)(), /may not read/);
+			// No tick left: no longer let in. Its last grant still has Read; the read through it is refused.
+			await until(held!.ref.state, (state) => state.kind === "failed", within("Read taken back", ctx));
+			await assert.rejects(reader(part, log)(), { code: "forbidden" });
 		});
 	});
 

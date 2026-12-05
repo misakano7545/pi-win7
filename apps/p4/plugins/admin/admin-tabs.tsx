@@ -1,5 +1,7 @@
 // Super Admin's tabs (target §21, "Super Admin"): one tab per target in the layout plugin's pane grid, keyed by the
-// target only, so View | Settings or another view keeps the tab. Each tab's face and the last piece of its view face
+// target only, so View | Settings or another view keeps the tab; a thing seen from another workspace than its open
+// tab's is that tab (a click focuses it, or retargets it where the reader may no longer open it; an address takes it
+// over). Each tab's face and the last piece of its view face
 // are its state in the stored grid (`useStoredGrid`: per person, device and the path Super Admin is opened on); the
 // focused tab's face and piece come from the address (Back and Forward render what the entry names) and its stored
 // state follows the address; an unfocused tab renders its stored piece. A click opens the target's tab or focuses it (a
@@ -29,6 +31,7 @@ import {
 	type Target,
 	TopBarSlot,
 	targetPath,
+	useLocate,
 	useMessages,
 	useMessageText,
 	usePathRows,
@@ -53,6 +56,7 @@ import {
 	samePiece,
 	storedFace,
 	type TabState,
+	thingTab,
 	withFace,
 	withFocused,
 } from "./admin-grid.ts";
@@ -86,6 +90,8 @@ export type TabActions = {
 	arrange(tree: PaneNode): void;
 	/** Writes the tab `key`'s resolved face and its piece in place: the address's for the focused tab, else its state. */
 	resolve(key: string, face: TabFace, piece: readonly string[]): void;
+	/** Says whether the reader may open the tab `key`'s target (its own admission; a tab gone counts as admitted). */
+	admitted(key: string, admitted: boolean): void;
 };
 
 /** Super Admin's tabs: the grid stored under `gridKey`, the focused tab from `route` (see the file's head). */
@@ -121,6 +127,9 @@ type Latest = {
 
 /** The tabs' actions over what `latest` holds at each call (see `TabActions`). */
 function tabActions(latest: Latest): TabActions {
+	// The tabs whose target the reader may not open now, as their facts tell: a click elsewhere on the same thing
+	// retargets such a tab instead of focusing it.
+	const denied = new Set<string>();
 	const write = (change: (grid: AdminGrid) => AdminGrid) => {
 		const next = change(latest.current.grid);
 		latest.current.grid = next;
@@ -129,8 +138,9 @@ function tabActions(latest: Latest): TabActions {
 	const go = (tab: TabKey, face: TabFace | undefined, piece: readonly string[]) =>
 		latest.current.route.go({ kind: "tab", tab, face }, piece);
 	return {
-		open: (tab, face) => {
+		open: (asked, face) => {
 			const { grid, focused } = latest.current;
+			const tab = openTab(grid, asked, denied);
 			const key = keyText(tab);
 			const state = grid.tabs[key];
 			const next =
@@ -145,7 +155,8 @@ function tabActions(latest: Latest): TabActions {
 			if (focused?.key === key && sameFace(focused.face, next.face)) return;
 			go(tab, next.face, next.piece);
 		},
-		show: (tab, face) => {
+		show: (asked, face) => {
+			const tab = openTab(latest.current.grid, asked, denied);
 			const state = latest.current.grid.tabs[keyText(tab)];
 			go(tab, face, face.kind === "view" && state?.view === face.view ? state.piece : []);
 		},
@@ -191,7 +202,22 @@ function tabActions(latest: Latest): TabActions {
 			if (focused?.key === key) route.replace({ kind: "tab", tab, face }, piece);
 			else write((now) => withState(now, key, (kept) => withFace(kept, face, piece)));
 		},
+		admitted: (key, admitted) => {
+			if (admitted) denied.delete(key);
+			else denied.add(key);
+		},
 	};
+}
+
+/**
+ * The tab `asked` opens in `grid`: a thing already open from another workspace (seen from where it is linked, or from
+ * a workspace below it) is that tab, so one thing never has two tabs; but a tab of it this reader may no longer open
+ * (`denied`) gives way to `asked`, which takes its pane (`withFocused`). Anything else is `asked` itself.
+ */
+function openTab(grid: AdminGrid, asked: TabKey, denied: ReadonlySet<string>): TabKey {
+	if (grid.tabs[keyText(asked)] !== undefined) return asked;
+	const other = thingTab(grid, keyText(asked));
+	return other === undefined || denied.has(other) ? asked : tabOf(other)!;
 }
 
 /** `grid` with tab `key`'s state changed by `change` (`grid` itself when the tab is gone meanwhile). */
@@ -270,6 +296,29 @@ type TabPart = { readonly tabKey: string; readonly face: TabFace | undefined; re
 function useTabOf(tabKey: string): TabKey {
 	// The grid keeps only keys that read back as a tab (`parseGrid`).
 	return useMemo(() => tabOf(tabKey)!, [tabKey]);
+}
+
+/**
+ * Each thing tab's admission, followed live whether or not the tabs are drawn (a phone's tree level shows none): a click
+ * on a thing reads it to retarget a tab of it the reader may no longer open (`openTab`). Mounted for the app's life.
+ */
+export function TabAdmissions({ tabs }: { readonly tabs: AdminTabs }) {
+	const { grid, act } = tabs;
+	return Object.keys(grid.tabs).map((key) =>
+		tabOf(key)?.kind === "thing" ? <TabAdmission key={key} tabKey={key} act={act} /> : null,
+	);
+}
+
+/** One thing tab's admission, told to `act` as it changes; its tab gone, nothing of it is kept. */
+function TabAdmission({ tabKey, act }: { readonly tabKey: string; readonly act: TabActions }) {
+	const tab = useTabOf(tabKey);
+	const pick = useViewOrder(tab.kind === "plugins" ? undefined : tab, { where: "tab" });
+	const denied = pick.kind === "denied";
+	useEffect(() => {
+		act.admitted(tabKey, !denied);
+		return () => act.admitted(tabKey, true);
+	}, [act, tabKey, denied]);
+	return null;
 }
 
 /** A tab's content inside `host`, its piece's changes to `act` (see `TabsArea`). */
@@ -482,24 +531,36 @@ function TargetHeader({
 const NO_FACE = { kind: "none" } as const;
 
 /**
- * The app that draws `target`'s full page, the page host's own pick with no face named (the nearest app anchored on
- * its path), with that page's address naming it; `undefined` while loading or where no app draws it.
+ * The app that draws `target`, the page host's own pick with no face named (the nearest app anchored on its path; a
+ * thing's path ends where it is linked, not where it is seen from; never a global app), with this tab's own address
+ * naming it (the occurrence the reader is admitted to); `undefined` while loading or where no app draws it.
  */
 function useAppOf(target: Target): { readonly app: RegisteredApp; readonly path: string } | undefined {
 	const apps = useRegistry(Apps);
 	const held = usePathRows(target);
 	const rows = held.kind === "ready" ? held.rows : undefined;
+	// A thing belongs where it is linked: one seen from below (from above there) is picked for by its link's path.
+	const located = useLocate(
+		target.kind === "thing" ? { workspace: target.workspace, thing: target.thing } : undefined,
+	);
+	const from =
+		located.kind === "ready" && located.placement !== "people" && located.placement !== "workspace"
+			? located.row.from
+			: null;
 	return useMemo(() => {
 		if (rows === undefined) return undefined;
-		const pick = pickApp(NO_FACE, rows, apps);
+		const linked = from === null ? rows : rows.slice(0, rows.findIndex(({ id }) => id === from) + 1);
+		const pick = pickApp(NO_FACE, linked, apps);
 		if (pick.kind !== "app") return undefined;
+		// The page opened is this occurrence, the one the reader is admitted to, with the app named: it draws at the
+		// root on the linked path (an ancestor of where the thing is seen from).
 		const path = targetPath(
 			rows.map(({ id }) => id),
 			target,
 			{ kind: "app", app: pick.app.app },
 		);
 		return { app: pick.app, path };
-	}, [apps, rows, target]);
+	}, [apps, rows, from, target]);
 }
 
 /**

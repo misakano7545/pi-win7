@@ -1,4 +1,4 @@
-// What each of p4's entry points exports at run time, pinned (target-api.md §2, decided in D101): `/v1` re-exports
+// What each of p4's entry points exports at run time, pinned (docs/target-api.md §2): `/v1` re-exports
 // Chord's whole plugin surface, `/v1/server` Chord's HTTP surface and `/v1/web` Chord's React bindings, each beside
 // p4's own names listed here exactly. An item that adds a name to an entry point (the things layer's `defineThing`, a
 // built-in plugin's kind) adds it to this list in the same change, so every promise the API makes is a deliberate one.
@@ -41,6 +41,7 @@ describe("the entry points", () => {
 		assert.equal(typeof v1.formatTime, "function");
 		assert.deepEqual(own(v1, chord), [
 			"ATTENTION",
+			"AgentConversation",
 			"AgentKind",
 			"AgentsPage",
 			"AgentsPicker",
@@ -160,7 +161,6 @@ describe("the entry points", () => {
 			"ThinkingLevel",
 			"ThisDevice",
 			"ToolResultEntry",
-			"TranscriptFeed",
 			"UserEntry",
 			"VIEW_ID_PATTERN",
 			"VaultV1",
@@ -226,7 +226,7 @@ describe("the entry points", () => {
 			"Secrets",
 			"ServerCommands",
 			"ServerRuntime",
-			"SessionAgent",
+			"SessionAccess",
 			"SessionIndex",
 			"SessionIndexRow",
 			"SessionStart",
@@ -311,7 +311,7 @@ describe("the entry points", () => {
 			"ToolTask",
 			"WorkerBusy",
 			"WorkerRuntime",
-			"admitByAgent",
+			"admitBySessionAccess",
 			"againWhen",
 			"chord",
 			"clampThinkingLevel",
@@ -378,7 +378,6 @@ describe("the entry points", () => {
 				"PageView",
 				"PaneLayout",
 				"PersonDetails",
-				"REFUSED_WITH_NOTICE",
 				"SenderLine",
 				"SessionComposer",
 				"SessionMark",
@@ -517,7 +516,7 @@ describe("the entry points", () => {
 		assert.equal(names.filter((name) => name.endsWith("Icon")).length, 68);
 	});
 
-	it("`/v1/testing`: the plugin tier, the test server, a root's worker scripts and the browser driver", () => {
+	it("`/v1/testing`: the plugin tier, the test server, a root's worker scripts, the browser driver and people", () => {
 		assert.deepEqual(own(testing), [
 			"BROWSER_SKIP",
 			"Browser",
@@ -526,6 +525,8 @@ describe("the entry points", () => {
 			"SHOTS",
 			"TEST_MODEL_PROVIDER",
 			"openPage",
+			"owner",
+			"person",
 			"testModelProvider",
 			"testPlugin",
 			"testServer",

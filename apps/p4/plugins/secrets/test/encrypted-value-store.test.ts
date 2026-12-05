@@ -19,6 +19,7 @@ import {
 	sqliteBackend,
 } from "@earendil-works/p4/v1";
 import { EncryptedValueStore, serveEncryptedValueStore } from "../encrypted-value-store.ts";
+import { messages } from "../messages.ts";
 
 const STORE_PLUGIN: PluginFacet<P4Principal> = {
 	name: "@earendil-works/p4-secrets",
@@ -87,17 +88,17 @@ function sameRow(row: ValueRow | null, expected: ValueRow): boolean {
 }
 
 const ERROR_MESSAGES = {
-	access_denied: "Secret access denied",
-	changed: "Secret value changed",
-	item_missing: "Secret value is missing",
+	access_denied: { text: "Secret access denied", message: messages.message("accessDenied") },
+	changed: { text: "Secret value changed", message: messages.message("changed") },
+	item_missing: { text: "Secret value is missing", message: messages.message("itemMissing") },
 } as const;
 
 async function refused(promise: Promise<unknown>, code: keyof typeof ERROR_MESSAGES) {
 	await assert.rejects(promise, (error: unknown) => {
 		assert.ok(error instanceof PluginError);
 		assert.equal(error.code, `secrets.${code}`);
-		assert.equal(error.message, ERROR_MESSAGES[code]);
-		assert.equal(error.details, undefined);
+		assert.equal(error.message, ERROR_MESSAGES[code].text);
+		assert.deepEqual(error.details, { message: ERROR_MESSAGES[code].message });
 		return true;
 	});
 }
@@ -108,7 +109,7 @@ async function temporaryStore(t: TestContext) {
 	return join(root, "store.sqlite");
 }
 
-async function openValues(path: string) {
+async function openValues(path: string, writer = "writer") {
 	const store = await openStore(sqliteBackend(await openNodeSqliteDatabase(path)), context);
 	const host = createHost<P4Principal>({
 		address: Server(),
@@ -122,8 +123,10 @@ async function openValues(path: string) {
 		await store.close(context);
 		throw new Error("secret values plugin failed", { cause: loaded.failed[0]!.error });
 	}
+	const values = await host.get(EncryptedValueStore, {}, context);
+	await values.beginWrites({ writer }, context);
 	return {
-		values: await host.get(EncryptedValueStore, {}, context),
+		values,
 		close: async () => {
 			await host.close(context);
 			await store.close(context);
@@ -139,8 +142,11 @@ describe("the encrypted value store", () => {
 	it("keeps one row scoped to its exact token, thing and vault", async (t) => {
 		const world = await openValues(await temporaryStore(t));
 		try {
-			assert.equal(await world.values.insert(FIRST, context), true);
-			assert.equal(await world.values.insert({ ...FIRST, revision: "collision" }, context), false);
+			assert.deepEqual(await world.values.insert({ writer: "writer", row: FIRST }, context), { kind: "inserted" });
+			assert.deepEqual(
+				await world.values.insert({ writer: "writer", row: { ...FIRST, revision: "collision" } }, context),
+				{ kind: "collision" },
+			);
 			await current(world.values, FIRST);
 
 			for (const changed of [
@@ -159,6 +165,14 @@ describe("the encrypted value store", () => {
 			await world.values.remove(association(FIRST), context);
 			await world.values.remove(association(FIRST), context);
 			assert.equal(await world.values.read(association(FIRST), context), null);
+
+			await world.values.beginWrites({ writer: "next-writer" }, context);
+			const next = { ...FIRST, reference: "next-reference" };
+			assert.deepEqual(await world.values.insert({ writer: "writer", row: next }, context), { kind: "changed" });
+			assert.equal(await world.values.read(association(next), context), null);
+			assert.deepEqual(await world.values.insert({ writer: "next-writer", row: next }, context), {
+				kind: "inserted",
+			});
 		} finally {
 			await world.close();
 		}
@@ -167,7 +181,7 @@ describe("the encrypted value store", () => {
 	it("accepts only one replacement for a revision and discards only the named provisional version", async (t) => {
 		const world = await openValues(await temporaryStore(t));
 		try {
-			await world.values.insert(FIRST, context);
+			await world.values.insert({ writer: "writer", row: FIRST }, context);
 			const outcomes = await Promise.allSettled([
 				world.values.replace({ row: SECOND, expectedRevision: FIRST.revision }, context),
 				world.values.replace({ row: THIRD, expectedRevision: FIRST.revision }, context),
@@ -207,7 +221,7 @@ describe("the encrypted value store", () => {
 		const path = await temporaryStore(t);
 		const first = await openValues(path);
 		try {
-			await first.values.insert(FIRST, context);
+			await first.values.insert({ writer: "writer", row: FIRST }, context);
 		} finally {
 			await first.close();
 		}

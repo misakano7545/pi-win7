@@ -4,7 +4,8 @@
 // nothing) and lists, each whole and live and sorted by name on the page, no counts anywhere: the workspaces right
 // below, the Archived fold (`useArchived`, paged, read only while open; Restore and Delete only), the things here (for
 // a Hide, Link or Manage ticks holder the management listing, bare rows marked) with those from above folded under From
-// above, and the People fold (target §14's order: named parties, then unnamed agents, hidden ones last; hidden marked).
+// above, and the People fold (target §14's order: named parties, then unnamed agents, hidden ones last; hidden and
+// owners marked).
 // Inert nodes are named, open toward presence, and offer no actions and no tab. Fixed things carry a lock. The nodes
 // the address opens (its path, the focused tab's path) are opened, the focused tab's row highlighted, and the fold
 // holding it opened. A node reads the focus through `useAdminMark`, so a tab switch renders again only the rows whose
@@ -17,7 +18,7 @@
 // a phone drags nothing, its sheet has Move to. The rows are a stand-in built from Elanor's buttons: Elanor's file tree
 // takes the whole tree as data, which per-node holds can't give.
 
-import { Button, Chip, IconButton, Stack, Text } from "@earendil-works/elanor-react";
+import { Button, Chip, IconButton, Stack, Text, Tooltip } from "@earendil-works/elanor-react";
 import {
 	type ArchivedRow,
 	type ChildRow,
@@ -25,6 +26,7 @@ import {
 	type PartyRow,
 	type Reference,
 	SessionWorkspace,
+	ThingKindsView,
 	type ThingListRow,
 	type Workspace,
 	withTicks,
@@ -43,6 +45,7 @@ import {
 	useAction,
 	useArchived,
 	useComponent,
+	useHeld,
 	useManagedThings,
 	useMessages,
 	useMoveDrop,
@@ -56,7 +59,13 @@ import {
 } from "@earendil-works/p4/v1/web";
 import { type ComponentType, memo, type ReactNode, useEffect, useMemo, useState } from "react";
 import styles from "./admin.module.css";
-import { useArchivedActions, useThingActions, useWorkspaceActions, WithActions } from "./admin-actions.tsx";
+import {
+	type KindTicks,
+	useArchivedActions,
+	useThingActions,
+	useWorkspaceActions,
+	WithActions,
+} from "./admin-actions.tsx";
 import { AdminDrag, useAdmin, useAdminDrag, useAdminMark } from "./admin-context.ts";
 import { type AdminPiece, keyText } from "./admin-route.ts";
 import { messages } from "./messages.ts";
@@ -607,16 +616,22 @@ function ThingRows({
 	const focusedAbove = useAdminMark(
 		(marks) => split?.above.some(({ row }) => marks.focused === `t.${id}.${row.id}`) === true,
 	);
+	// The installed kinds (one object for the page): a kind with no ticks is held by Pi itself, nobody opens it.
+	const kinds = useWatch(useHeld(ThingKindsView, {})?.kinds);
 	if (split === undefined) return null;
+	const ticksOf = ({ row }: ShownThing): KindTicks => {
+		const kind = kinds?.[row.kind];
+		return kind === undefined ? "unknown" : kind.ticks.length === 0 ? "none" : "some";
+	};
 	return (
 		<Stack align="stretch" data-admin-things={id}>
 			{split.here.map((shown) => (
-				<ThingNode key={shown.row.id} workspace={id} ws={ws} shown={shown} />
+				<ThingNode key={shown.row.id} workspace={id} ws={ws} shown={shown} ticks={ticksOf(shown)} />
 			))}
 			{split.above.length === 0 ? null : (
 				<Fold label="fromAbove" marker={`above.${id}`} reveal={focusedAbove}>
 					{split.above.map((shown) => (
-						<ThingNode key={shown.row.id} workspace={id} ws={ws} shown={shown} />
+						<ThingNode key={shown.row.id} workspace={id} ws={ws} shown={shown} ticks={ticksOf(shown)} />
 					))}
 				</Fold>
 			)}
@@ -626,28 +641,30 @@ function ThingRows({
 
 /**
  * A thing row: its lock when fixed, its name (opening its tab when the reader is let in, or a bare row's Who may for a
- * Manage ticks holder), its marks (bare row, hidden), where it comes from, and its actions.
+ * Manage ticks holder; only a known kind with ticks opens), its marks (no access; held by Pi for a kind with no ticks;
+ * hidden), where it comes from, and its actions.
  */
 function ThingNode({
 	workspace,
 	ws,
 	shown,
+	ticks,
 }: {
 	readonly workspace: string;
 	readonly ws: Reference<typeof Workspace>;
 	readonly shown: ShownThing;
+	readonly ticks: KindTicks;
 }) {
 	const { t } = useMessages(messages);
 	const admin = useAdmin();
 	const { row } = shown;
-	const actions = useThingActions({ workspace, ws, row, onlyHere: shown.onlyHere });
-	const opens = row.letIn || withTicks(ws, "manageTicks") !== undefined;
+	const actions = useThingActions({ workspace, ws, row, onlyHere: shown.onlyHere, ticks });
 	const focused = useAdminMark((marks) => marks.focused === `t.${workspace}.${row.id}`);
 	return (
 		<>
 			<WithActions name={row.name} items={actions.items} narrow={admin.narrow}>
 				{row.fixed ? <LockIcon aria-label={t("fixed")} data-admin-lock="" role="img" /> : null}
-				{opens ? (
+				{actions.opens ? (
 					<Button
 						{...rowButton(admin.narrow)}
 						data-admin-focused={focused ? "" : undefined}
@@ -660,11 +677,15 @@ function ThingNode({
 						{row.name}
 					</Button>
 				) : (
-					<Text className={styles.name} data-admin-thing={row.id}>
+					<Text
+						className={styles.name}
+						data-admin-sealed={ticks === "none" ? "" : undefined}
+						data-admin-thing={row.id}
+					>
 						{row.name}
 					</Text>
 				)}
-				{row.letIn ? null : <Mark data="bare" text={t("bareRow")} />}
+				{ticks === "none" ? <SealedMark /> : row.letIn ? null : <Mark data="bare" text={t("bareRow")} />}
 				{row.hidden ? <Mark data="hidden" text={t("hiddenMark")} /> : null}
 				{row.from === null ? null : <FromLabel from={row.from} />}
 			</WithActions>
@@ -673,8 +694,32 @@ function ThingNode({
 	);
 }
 
-/** A row's mark (bare row, hidden): a soft compact chip, its `data-admin-<data>` hook. */
-function Mark({ data, text }: { readonly data: "bare" | "hidden"; readonly text: string }) {
+/**
+ * A kind with no ticks' mark: "held by Pi", visible on every screen, its reason ("nobody opens it") its description
+ * and its tooltip.
+ */
+function SealedMark() {
+	const { t } = useMessages(messages);
+	return (
+		<Tooltip.Root>
+			<Tooltip.Trigger
+				render={
+					<Chip.Root aria-description={t("sealed")} data-admin-sealed-mark="" density="compact" variant="soft" />
+				}
+			>
+				<Chip.Label>{t("sealedMark")}</Chip.Label>
+			</Tooltip.Trigger>
+			<Tooltip.Portal>
+				<Tooltip.Positioner>
+					<Tooltip.Popup>{t("sealed")}</Tooltip.Popup>
+				</Tooltip.Positioner>
+			</Tooltip.Portal>
+		</Tooltip.Root>
+	);
+}
+
+/** A row's mark (no access, hidden, owner): a soft compact chip, its `data-admin-<data>` hook. */
+function Mark({ data, text }: { readonly data: "bare" | "hidden" | "owner"; readonly text: string }) {
 	return (
 		<Chip.Root {...{ [`data-admin-${data}`]: "" }} density="compact" variant="soft">
 			<Chip.Label>{text}</Chip.Label>
@@ -684,7 +729,7 @@ function Mark({ data, text }: { readonly data: "bare" | "hidden"; readonly text:
 
 /**
  * The parties present in `id` in target §14's order: shown ones before hidden ones, named parties before unnamed
- * agents, each part by name (a guest sees only herself).
+ * agents, each part by name (a guest sees only herself and the owners).
  */
 function PeopleRows({ id }: { readonly id: string }) {
 	const people = usePeople(id);
@@ -709,7 +754,7 @@ function partyOrder(a: PartyRow, b: PartyRow): number {
 
 /**
  * A party row: a person or a group opens their tab, a session's named agent its session's (an unnamed agent, one the
- * reader may not name, opens nothing); its hidden mark and where it comes from.
+ * reader may not name, opens nothing); its owner and hidden marks and where it comes from.
  */
 function PartyNode({ workspace, row }: { readonly workspace: string; readonly row: PartyRow }) {
 	const { t } = useMessages(messages);
@@ -733,6 +778,7 @@ function PartyNode({ workspace, row }: { readonly workspace: string; readonly ro
 					{name}
 				</Button>
 			)}
+			{row.owner ? <Mark data="owner" text={t("owner")} /> : null}
 			{row.hidden ? <Mark data="hidden" text={t("hiddenMark")} /> : null}
 			{row.from === null ? null : <FromLabel from={row.from} />}
 		</div>

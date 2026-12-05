@@ -74,12 +74,26 @@ import type { Ref } from "./world-view.ts";
 import type { ViewHold } from "./world-views.ts";
 
 /**
- * What redeeming an invite link did (`InviteWrites.redeem`): refused (nothing written); a person signed in already put
- * in (`joined`); a new person made and put in, or the one a one-use link made before whose sign-in is not issued yet
- * (`made`; `several`: the link is for several uses, so there is nothing to spend).
+ * Why a redemption was refused, as the link's page words it: no such link, a wrong secret, or one used up (`invalid`: a
+ * spent link leaves no row); `expired`; its workspace removed (`gone`); its maker may no longer bring people in there
+ * or into its group (`inviter`); the workspace's Guests group taken out (`guestsOut`); its group gone (`groupGone`).
+ */
+export const RefusalReason = oneOf("invalid", "expired", "gone", "inviter", "guestsOut", "groupGone");
+
+/** Why a redemption was refused (see `RefusalReason`). */
+export type RefusalReason = Static<typeof RefusalReason>;
+
+/**
+ * What redeeming an invite link did (`InviteWrites.redeem`): refused, with its reason (nothing written); a newcomer
+ * asked for their name first (`asks`: the link checked as a redemption would be, nothing written; `note` the
+ * inviter's, `""` for none); a
+ * person signed in already put in (`joined`); a new person made with the name they gave and put in, or the one a
+ * one-use link made before whose sign-in is not issued yet (`made`; `several`: the link is for several uses, so there
+ * is nothing to spend).
  */
 export const Redeemed = union([
-	obj({ kind: lit("refused") }),
+	obj({ kind: lit("refused"), reason: RefusalReason }),
+	obj({ kind: lit("asks"), note: str() }),
 	obj({ kind: lit("joined"), workspace: str(), path: arr(str()) }),
 	obj({ kind: lit("made"), person: str(), name: str(), workspace: str(), path: arr(str()), several: bool() }),
 ]);
@@ -236,27 +250,35 @@ export const MadePending = obj({ thing: str(), attempts: int(), error: opt(str()
 export const HomeRow = obj({ app: str() });
 
 /** A secret associated with the ordinary Thing controlling its lifecycle, Pi's fixed vault and one encrypted row. */
-export const ThingSecretRow = obj({
-	tokenHash: str(),
-	thing: str(),
-	vault: str(),
-	vaultKind: str(),
-	reference: str(),
-});
+export const ThingSecretRow = obj({ tokenHash: str(), thing: str(), vault: str(), reference: str() });
 
 const SECRET_OWNER_ARGS = obj({ thing: str() });
-
-/** A candidate secret to add after its encrypted-value row has been written. */
-export const SecretAddArgs = obj({
+const SECRET_WRITER_ARGS = obj({ writer: str() });
+const SECRET_WRITE_FIELDS = {
+	writer: str(),
 	thing: str(),
 	tokenHash: str(),
 	reference: str(),
 	vault: str(),
-});
+	revision: str(),
+};
 
-/** Secret added, the token hash already exists, or the owning Thing changed. */
-export const SecretAddResult = union([
-	obj({ kind: lit("added") }),
+/** A secret write reserved before ciphertext is persisted. */
+export const PendingSecretRow = obj(SECRET_WRITE_FIELDS);
+
+/** A candidate secret write, fenced to one Secrets object. */
+export const SecretWriteArgs = obj(SECRET_WRITE_FIELDS);
+
+/** Secret write reserved, the token hash already exists, or its writer or owning Thing changed. */
+export const SecretReserveResult = union([
+	obj({ kind: lit("reserved") }),
+	obj({ kind: lit("collision") }),
+	obj({ kind: lit("changed") }),
+]);
+
+/** Secret committed, the token hash already exists, or its reservation or owning Thing changed. */
+export const SecretCommitResult = union([
+	obj({ kind: lit("committed") }),
 	obj({ kind: lit("collision") }),
 	obj({ kind: lit("changed") }),
 ]);
@@ -305,7 +327,8 @@ export type WorldFacts = Static<typeof WorldFacts>;
 
 /** The things plugin's store: every table's rows as named queries (each a key or index search), and every write. */
 export const ThingsStore = local("things.store", {
-	version: 2,
+	// Version 5: `putGuestsBack`, and a refused redemption names its reason.
+	version: 5,
 	params: {},
 	members: {
 		things: queries(ThingRow, {
@@ -492,13 +515,14 @@ export const ThingsStore = local("things.store", {
 		removeMember: method(obj({ group: str(), person: str() })),
 		/**
 		 * Writes an invite link into `workspace` (target §10; see `Workspace.invite`) made by `by` (a person or an agent,
-		 * kept to check again at redemption; or an automated source); answers `<invite>.<secret>`. With `caller` (a
-		 * person's or an agent's `Workspace.invite`), the group's manager check is asked at the write's turn.
+		 * kept to check again at redemption; or an automated source), with the inviter's `note`; answers
+		 * `<invite>.<secret>`. With `caller` (a person's or an agent's `Workspace.invite`), the group's manager check is
+		 * asked at the write's turn.
 		 */
 		createInvite: method(
 			obj({
 				workspace: str(),
-				name: str({ min: 1, max: 200 }),
+				note: opt(str({ min: 1, max: 200 })),
 				role: oneOf("member", "guest"),
 				uses: opt(oneOf("one", "several")),
 				expires: opt(int({ min: 0 })),
@@ -509,12 +533,21 @@ export const ThingsStore = local("things.store", {
 			str(),
 		),
 		/**
-		 * Redeems invite link `link` (`<invite>.<secret>`) for signed-in person `person`, or for a new person: rechecked
-		 * at the write's turn (its maker's Manage people there, its group's manager check), then put in as it says.
-		 * Answers `refused`, `joined` (the signed-in person), or `made` (the new person; for a one-use link the same one
-		 * again until `spendInvite`).
+		 * Puts `workspace`'s own Guests group back in there as `source` (see `Workspace.putGuestsBack`): nothing while it
+		 * is in, or before its first guest made it.
 		 */
-		redeemInvite: method(obj({ link: str({ max: 1000 }), person: opt(str()) }), Redeemed),
+		putGuestsBack: method(obj({ workspace: str(), source: Source })),
+		/**
+		 * Redeems invite link `link` (`<invite>.<secret>`) for signed-in person `person`, or for a new person named
+		 * `name` (what they typed, trimmed): rechecked at the write's turn (its maker's Manage people there, its group's
+		 * manager check), then put in as it says. Answers `refused` with its reason, `asks` (no person and no name:
+		 * nothing written), `joined` (the signed-in person), or `made` (the new person; for a one-use link the same one
+		 * again until `spendInvite`, whatever name comes).
+		 */
+		redeemInvite: method(
+			obj({ link: str({ max: 1000 }), person: opt(str()), name: opt(str({ min: 1, max: 200 })) }),
+			Redeemed,
+		),
 		/**
 		 * Spends one-use link `link`, marked with new person `person`, once their sign-in is issued: `spent` for the one
 		 * completion that removes it, `lost` for any other (its sign-in must not stand).
@@ -544,10 +577,20 @@ export const ThingsStore = local("things.store", {
 		 * declared mark (`ThingMarks`), refused unless the person is let in on the row in `workspace` (`MyMarks.set`).
 		 */
 		setMark: method(obj({ person: str(), workspace: str(), row: str(), mark: str(), value: unknown() })),
+		/** Makes `writer` the only Secrets object allowed to reserve and commit writes. */
+		beginSecretWrites: method(SECRET_WRITER_ARGS),
 		/** Refuses unless `thing` is a live ordinary Thing or its ordinary make is still pending. */
 		checkSecretOwner: method(SECRET_OWNER_ARGS),
-		/** Adds a secret only while its owning Thing remains eligible. */
-		addSecret: method(SecretAddArgs, SecretAddResult),
+		/** Persists pending metadata before encryption, only for the current writer and an eligible owner. */
+		reserveSecret: method(SecretWriteArgs, SecretReserveResult),
+		/** Atomically promotes an exact reservation to its final secret record while the owner remains eligible. */
+		commitSecret: method(SecretWriteArgs, SecretCommitResult),
+		/** Claims one older writer's pending secret for startup recovery. */
+		claimPendingSecret: method(SECRET_WRITER_ARGS, union([PendingSecretRow, nul()])),
+		/** Releases one exact pending secret after its encrypted value is absent. */
+		settlePendingSecret: method(SecretWriteArgs),
+		/** Cancels one exact reservation still belonging to its writer. */
+		cancelPendingSecret: method(SecretWriteArgs),
 		/** Reads whether the exact secret is bound on the Things transaction line, behind any write already in flight. */
 		secretIsBound: method(SECRET_IDENTITY_ARGS, bool()),
 		/** Removes one Thing's secret after its encrypted value is gone. Safe to repeat and Thing-scoped. */
@@ -557,11 +600,21 @@ export const ThingsStore = local("things.store", {
 
 const SECRET_RECORD_MEMBERS = {
 	secrets: queries(ThingSecretRow, SECRET_QUERIES),
+	/** Makes `writer` current, fencing every older Secrets object. */
+	beginWrites: method(SECRET_WRITER_ARGS),
 	/** Refuses unless `thing` can own a new secret. */
 	checkOwner: method(SECRET_OWNER_ARGS),
-	/** Rechecks the owner and adds the secret after encryption. */
-	add: method(SecretAddArgs, SecretAddResult),
-	/** Checks whether this exact secret is bound after an ambiguous `add` delivery. */
+	/** Persists pending metadata before encryption. */
+	reserve: method(SecretWriteArgs, SecretReserveResult),
+	/** Promotes an exact pending write to its final record. */
+	commit: method(SecretWriteArgs, SecretCommitResult),
+	/** Claims one pending write from an older Secrets object for recovery. */
+	claimPending: method(SECRET_WRITER_ARGS, union([PendingSecretRow, nul()])),
+	/** Releases one claimed pending write after its encrypted value is absent. */
+	settlePending: method(SecretWriteArgs),
+	/** Cancels one exact pending write still owned by its writer. */
+	cancelPending: method(SecretWriteArgs),
+	/** Checks whether this exact secret is bound after an ambiguous commit delivery. */
 	isBound: method(SECRET_IDENTITY_ARGS, bool()),
 	/** Removes one Thing's secret after its encrypted value is gone. */
 	remove: method(obj({ tokenHash: str(), thing: str() })),
@@ -569,14 +622,14 @@ const SECRET_RECORD_MEMBERS = {
 
 /** The lifecycle and routing records Things owns. Secret values never pass through this server-only facade. */
 export const SecretRecords = local("things.secret-records", {
-	version: 2,
+	version: 4,
 	params: {},
 	members: SECRET_RECORD_MEMBERS,
 });
 
 /** Secrets' integration over Things-owned records, including retirement after a Thing's `deleted` hook. */
 export const ThingSecrets = local("things.secrets", {
-	version: 2,
+	version: 4,
 	params: {},
 	members: {
 		...SECRET_RECORD_MEMBERS,

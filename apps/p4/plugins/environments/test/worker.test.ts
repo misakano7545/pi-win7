@@ -1,4 +1,4 @@
-// The environments plugin on a session's worker (target §6, §7; tutorial chapter 9), its facet built as a worker builds
+// The environments plugin on a session's worker (target §6, §7), its facet built as a worker builds
 // it, its part given real references held as the session's worker (on a server with the things plugin, `kindServer`):
 // it registers This device and its `MachineEnvs` entry, and gives one interface-wide part for `environments.machine`.
 // The part's `env` answers a Node environment in the location's folder on This device held with Work (a command runs
@@ -10,6 +10,7 @@
 // part's environment. `MachineEnvs` keeps the first entry of a kind by plugin name and reports the second.
 
 import assert from "node:assert/strict";
+import { realpath } from "node:fs/promises";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -197,7 +198,7 @@ describe("the environment", () => {
 			const output: string[] = [];
 			const ran = await env!.exec("pwd", { onOutput: (text) => output.push(text) }, ctx);
 			assert.ok(ran.ok && ran.value.exitCode === 0);
-			assert.equal(output.join("").trim(), "/tmp");
+			assert.equal(output.join("").trim(), await realpath("/tmp"));
 		});
 	});
 

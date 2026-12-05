@@ -1,4 +1,4 @@
-// The plans of the things store's named queries (testing.md rule 5), as SQLite runs them: each read (its first page and
+// The plans of the things store's named queries (testing.md rule 6), as SQLite runs them: each read (its first page and
 // the page after a bookmark) searches the index its comment names, or the key, with no temporary B-tree; the reads of
 // the writes that look rows up (an unlink that removes the thing, the cleanup by source, a tick set, an invite made and
 // a guest's redemption, a workspace's removal, a move and its report) search an index too. No table of the store is read whole (what is due
@@ -164,10 +164,10 @@ describe("the plans of the things store's queries", () => {
 					),
 				// An invite made (its sweep: the expired links, oldest first) and a guest's redemption (the Guests group by
 				// manager and outside).
-				() => things.createInvite({ workspace: team, name: "x", role: "guest", by }, context),
+				() => things.createInvite({ workspace: team, note: "x", role: "guest", by }, context),
 				async () => {
-					const link = await things.createInvite({ workspace: team, name: "y", role: "guest", by }, context);
-					await things.redeemInvite({ link }, context);
+					const link = await things.createInvite({ workspace: team, role: "guest", by }, context);
+					await things.redeemInvite({ link, name: "y" }, context);
 				},
 				async () => {
 					await things.removeWorkspace({ workspace: team }, context);
@@ -221,8 +221,8 @@ describe("the plans of the things store's queries", () => {
 			// A guest's redemption finds the Guests group in the groups cache by its manager and `outside` (index
 			// `outsideOf`, mirroring `outside_of`): no read of the groups table by manager.
 			const guestPlans = await plansOf(async () => {
-				const link = await things.createInvite({ workspace: other, name: "z", role: "guest", by }, context);
-				await things.redeemInvite({ link }, context);
+				const link = await things.createInvite({ workspace: other, role: "guest", by }, context);
+				await things.redeemInvite({ link, name: "z" }, context);
 			});
 			assert.ok(
 				!guestPlans.some((plan) => plan.some((step) => /by_manager|outside_of/.test(step))),

@@ -1,4 +1,4 @@
-// The mutation check (testing.md rule 9; `test/mutate.ts`) for the things layer's rules and fixes and the notes kind.
+// The mutation check (testing.md rule 12; `test/mutate.ts`) for the things layer's rules and fixes and the notes kind.
 // Run by hand (through `heavy.sh test`), not by `npm test`:
 //   node --conditions=source --disable-warning=ExperimentalWarning plugins/things/test/mutations.ts [--rule=<rule>...]
 
@@ -1197,6 +1197,267 @@ const RESHAPED: Mutation[] = [
 ];
 
 /** The mutations, one per rule or fix the design names. */
+/** A Guests group's rows capped by Everyone here, no Take out trap, refusals by reason (ERNDL-1502 parts 1 and 3). */
+const GUESTS_ROWS: readonly Mutation[] = [
+	{
+		rule: "ERNDL-1502: a Guests group's given rows are capped by Everyone's",
+		file: `${T}/rules.ts`,
+		find: "for (const tick of own) if (everyone.has(tick)) route.add(tick);",
+		replace: "for (const tick of own) route.add(tick);",
+		tests: [`${T}/test/rules.test.ts`],
+		fails: "the Guests row's Draw is capped by Everyone",
+	},
+	{
+		rule: "ERNDL-1502: a ✕ on the Guests row takes a default away",
+		file: `${T}/rules.ts`,
+		find: "if (!withheld.has(tick) && everyone.has(tick)) route.add(tick);",
+		replace: "if (everyone.has(tick)) route.add(tick);",
+		tests: [`${T}/test/rules.test.ts`],
+		fails: "a ✕ on the Guests row takes the default away",
+	},
+	{
+		rule: "ERNDL-1502: a Guests group's rows never count uncapped among a guest's parties",
+		file: `${T}/rules.ts`,
+		find: "for (const party of counted.plain) for (const tick of given.ticks.get(party) ?? []) add(tick);",
+		replace: "for (const party of counted.parties) for (const tick of given.ticks.get(party) ?? []) add(tick);",
+		tests: [`${T}/test/rules.test.ts`],
+		fails: "the Guests row's Draw is capped by Everyone",
+	},
+	{
+		rule: "ERNDL-1502: what a group's row withholds is kept for its Guests route",
+		file: `${T}/rules.ts`,
+		find: 'if (party.startsWith("group/")) {',
+		replace: "if (false) {",
+		tests: [`${T}/test/rules.test.ts`],
+		fails: "a ✕ on the Guests row takes the default away",
+	},
+	{
+		rule: "ERNDL-1502: a Guests group's Make rows are capped by what Everyone may make",
+		file: `${T}/makes.ts`,
+		find: "}) && everyoneMakes(kind);",
+		replace: "});",
+		tests: [`${T}/test/makes.test.ts`],
+		fails: "the Guests row's Make is capped by what Everyone may make",
+	},
+	{
+		rule: "ERNDL-1502: a Guests group's Make rows never count uncapped among a guest's parties",
+		file: `${T}/makes.ts`,
+		find: "\t\tfor (const party of counted.plain) {",
+		replace: "\t\tfor (const party of counted.parties) {",
+		tests: [`${T}/test/makes.test.ts`],
+		fails: "the Guests row's Make is capped by what Everyone may make",
+	},
+	{
+		rule: "ERNDL-1502: a Guests line offers no ✓ where Everyone here lacks the tick",
+		file: `${T}/who-may-lines.ts`,
+		find: ": line.guests !== undefined && !inEffect(table, line.guests.cap, EVERYONE_LINE, tableColumn)",
+		replace: ": false",
+		tests: [`${T}/test/who-may-lines.test.ts`],
+		fails: "no ✓ where Everyone here lacks the tick",
+	},
+	{
+		rule: "ERNDL-1502: a Guests line reads its capped route, a default inherited",
+		file: `${T}/who-may-lines.ts`,
+		find: ": guestRoute(given, line.key, guests.defaults, guests.cap.ticks);",
+		replace: ": (given.ticks.get(line.key) ?? NONE);",
+		tests: [`${T}/test/who-may-lines.test.ts`],
+		fails: "a guest's default reads inherited",
+	},
+	{
+		rule: "ERNDL-1502: Who may's simulated write keeps what a group's row withholds",
+		file: `${T}/who-may-lines.ts`,
+		find: "\t\tgroupsWithheld: withTickOf(given.groupsWithheld, key, tick, partial.groupsWithheld.get(key)),\n",
+		replace: "",
+		tests: [`${T}/test/who-may-lines.test.ts`],
+		fails: "a switch turns a guest's default off",
+	},
+	{
+		rule: "ERNDL-1502: a guest link isn't made while Guests is out",
+		file: `${T}/invites.ts`,
+		find: 'if (role === "guest" && guestsOf(c, workspace).kind === "refused") {',
+		replace: "if (false) {",
+		tests: [`${T}/test/invites.test.ts`],
+		fails: "Missing expected rejection",
+	},
+	{
+		rule: "ERNDL-1502: a link into a workspace out of the tree says gone",
+		file: `${T}/invites.ts`,
+		find: "\t\t\treturn REFUSED.gone;\n",
+		replace: "\t\t\treturn REFUSED.invalid;\n",
+		tests: [`${T}/test/invites.test.ts`],
+		fails: "its workspace is gone",
+	},
+	{
+		rule: "ERNDL-1502: an expired link stays and keeps saying so",
+		file: `${T}/invites.ts`,
+		find: "if (row.expires <= Date.now()) return REFUSED.expired;",
+		replace:
+			"if (row.expires <= Date.now()) {\n\t\t\ttx.delete(this.#t.invites, { invite: row.invite });\n\t\t\treturn REFUSED.expired;\n\t\t}",
+		tests: [`${T}/test/invites.test.ts`],
+		fails: "still expired",
+	},
+	{
+		rule: "ERNDL-1502: putGuestsBack puts the Guests group in again",
+		file: `${T}/invites.ts`,
+		find: "if (guests === undefined) return null;",
+		replace: "return null;",
+		tests: [`${T}/test/invites.test.ts`],
+		fails: "Guests put back by hand",
+	},
+	{
+		rule: "ERNDL-1502: the invite route answers a refusal's reason",
+		file: "plugins/sign-in/invite.ts",
+		find: 'if (made.kind === "refused") return refused(made.reason);',
+		replace: 'if (made.kind === "refused") return refused("invalid");',
+		tests: ["plugins/sign-in/test/invite.test.ts"],
+		fails: "Guests out",
+	},
+	{
+		rule: "ERNDL-1502: Who is here asks before taking the Guests group out",
+		file: `${T}/who-is-here.tsx`,
+		find: 'party.party.kind === "group" && party.guests',
+		replace: "false",
+		tests: [`${T}/test/who-is-here.test.ts`],
+		fails: "data-things-take-out-guests-go",
+	},
+	{
+		rule: "ERNDL-1502: the invite dialog puts Guests back before the link",
+		file: `${T}/invite-dialog.tsx`,
+		find: "await manage.putGuestsBack({}, ctx);",
+		replace: "",
+		tests: [`${T}/test/who-is-here.test.ts`],
+		fails: "data-things-invite-url",
+	},
+	{
+		rule: "ERNDL-1502: the link page words a refusal by its reason",
+		file: "plugins/sign-in/link-page.ts",
+		find: "refusals[answer?.refused] ??",
+		replace: "undefined ??",
+		tests: ["plugins/sign-in/test/link-page.test.ts"],
+		fails: "Guests have been taken out of this place",
+	},
+];
+
+/** The newcomer names themself (ERNDL-1502 part 2). */
+const NEWCOMER: readonly Mutation[] = [
+	{
+		rule: "ERNDL-1502: a redemption without a name only asks, writing nothing",
+		file: `${T}/invites.ts`,
+		find: 'return name === undefined ? UNNAMED : { kind: "named", name };',
+		replace: 'return { kind: "named", name: name ?? "someone" };',
+		tests: [`${T}/test/invites.test.ts`],
+		fails: "without a name it asks, offering the note",
+	},
+	{
+		rule: "ERNDL-1502: the newcomer is made with the name they gave, never the note",
+		file: `${T}/invites.ts`,
+		find: "{ name: who.name, madeBy: row.by }",
+		replace: "{ name: row.note, madeBy: row.by }",
+		tests: [`${T}/test/invites.test.ts`],
+		fails: "the person bears the name they gave",
+	},
+	{
+		rule: "ERNDL-1502: the invite route refuses a blank name",
+		file: "plugins/sign-in/invite.ts",
+		find: "name.length === 0 || name.length > NAME_MAX",
+		replace: "name.length > NAME_MAX",
+		tests: ["plugins/sign-in/test/invite.test.ts"],
+		fails: "a blank name is refused",
+	},
+];
+
+/** The owners in the people lists (ERNDL-1524): from Pi for every reader, patched in as they come and go. */
+const OWNERS: readonly Mutation[] = [
+	{
+		rule: "ERNDL-1524: an owner's row in every people list",
+		file: `${T}/list-rows.ts`,
+		find: 'for (const { person } of r.c.persons.index("owners").get(1).values()) {',
+		replace: 'for (const { person } of r.c.persons.index("owners").get(2).values()) {',
+		tests: [`${T}/test/list-objects.test.ts`],
+		fails: "the owner's own row in Pi, from here",
+	},
+	{
+		rule: "ERNDL-1524 r1: the owners come by their index, never a scan of the persons",
+		file: `${T}/list-rows.ts`,
+		find: 'for (const { person } of r.c.persons.index("owners").get(1).values()) {',
+		replace: "for (const { person } of [...r.c.persons.rows()].filter((row) => row.owner === 1)) {",
+		tests: [`${T}/test/list-objects.test.ts`],
+		fails: "no other person read, no scan of the persons",
+	},
+	{
+		rule: "ERNDL-1524 r1: a person's row reads the person once",
+		file: `${T}/list-rows.ts`,
+		find: 'const label = party.kind === "person" ? labelled(person) : labelOf(r, party, here.who);',
+		replace: "const label = labelOf(r, party, here.who);",
+		tests: [`${T}/test/list-objects.test.ts`],
+		fails: "one read per person row",
+	},
+	{
+		rule: "ERNDL-1524 r1: a guest's list reads no member present",
+		file: `${T}/list-rows.ts`,
+		find: "const present = people.sees ? here.access.present : NO_KEYS;",
+		replace: "const present = here.access.present;",
+		tests: [`${T}/test/list-objects.test.ts`],
+		fails: "a guest's list reads no member",
+	},
+	{
+		rule: "ERNDL-1524: an owner's row comes from Pi, also where a member row puts them lower",
+		file: `${T}/list-rows.ts`,
+		find: "{ at: pi, hidden: false, owner: true, guests: false }",
+		replace: "{ at: putIn(r, here.workspace, key), hidden: false, owner: true, guests: false }",
+		tests: [`${T}/test/list-objects.test.ts`],
+		fails: "the owner's row at Deploy, from Pi",
+	},
+	{
+		rule: "ERNDL-1524: an owner's row is never hidden",
+		file: `${T}/list-rows.ts`,
+		find: "{ at: pi, hidden: false, owner: true, guests: false }",
+		replace: "{ at: pi, hidden: true, owner: true, guests: false }",
+		tests: [`${T}/test/list-objects.test.ts`],
+		fails: "the owner's own row in Pi, from here",
+	},
+	{
+		rule: "ERNDL-1524: an owner made, turned or gone is patched into every people list",
+		file: `${T}/world.ts`,
+		find: 'for (const key of pending.owners) for (const list of this.#lists) patch(list, "parties", key);',
+		replace: "void pending.owners;",
+		tests: [`${T}/test/list-objects.test.ts`],
+		fails: "each list patched to the owners a fresh World lists",
+	},
+	{
+		rule: "ERNDL-1524: an owner is no move loss",
+		file: `${T}/move-report.ts`,
+		find: "if (after.present.has(party) || isOwner(personOf(c, partyOf(party)))) continue;",
+		replace: "if (after.present.has(party)) continue;",
+		tests: [`${T}/test/move-workspace.test.ts`],
+		fails: "an owner is no loss",
+	},
+	{
+		rule: "ERNDL-1524: Who is here offers no control on an owner's row",
+		file: `${T}/who-is-here.tsx`,
+		find: "{manage === undefined || party.owner ? null : party.from === null ? (",
+		replace: "{manage === undefined ? null : party.from === null ? (",
+		tests: [`${T}/test/who-is-here.test.ts`],
+		fails: "[data-things-hide-party]",
+	},
+	{
+		rule: "ERNDL-1524: Who is here marks an owner's row",
+		file: `${T}/who-is-here.tsx`,
+		find: "{party.owner ? (",
+		replace: "{false ? (",
+		tests: [`${T}/test/who-is-here.test.ts`],
+		fails: "data-things-party-owner",
+	},
+	{
+		rule: "ERNDL-1524: the person page's header marks an owner",
+		file: `${T}/person-view.tsx`,
+		find: '{row.owner ? <Mark marker="owner" text={t("owner")} /> : null}',
+		replace: "",
+		tests: [`${T}/test/person-view.test.ts`],
+		fails: 'data-things-person-mark=\\"owner\\"',
+	},
+];
+
 const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "the World's views: a group viewer is counted as a party of its group alone",
@@ -1458,7 +1719,7 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "ERNDL-1247: a tick given by name reaches a guest",
 		file: `${T}/rules.ts`,
-		find: "\tif (guests && !self) parties.push(person);\n",
+		find: "\tif (guests !== undefined && !self) parties.push(person);\n",
 		replace: "",
 		tests: [`${T}/test/world.test.ts`, `${T}/test/rules.test.ts`],
 	},
@@ -1634,15 +1895,15 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "ERNDL-1247: a Guests group's ticks are live: its kind's guests defaults Everyone has here",
 		file: `${T}/rules.ts`,
-		find: "\tif (counted.guests) {",
-		replace: "\tif (false) {",
+		find: "\tfor (const group of guestGroups) for (const tick of guestRoute(given, group, guests, everyone)) add(tick);\n",
+		replace: "",
 		tests: [`${T}/test/rules.test.ts`, `${T}/test/world.test.ts`],
 	},
 	{
 		rule: "ERNDL-1247: a workspace's own Guests group is an outside group the workspace manages",
-		file: `${T}/entries.ts`,
-		find: 'const guests = row.outside && row.managedBy.kind === "workspace";',
-		replace: "const guests = false;",
+		file: `${T}/placement.ts`,
+		find: 'return group.outside && group.managedBy.kind === "workspace";',
+		replace: "return false;",
 		tests: [`${T}/test/world.test.ts`],
 	},
 	{
@@ -2163,13 +2424,6 @@ const MUTATIONS: readonly Mutation[] = [
 		file: `${T}/who-may-lines.ts`,
 		find: 'table.own && tick === "manageTicks" && line.party.kind === "person" && isOwner(table, line.party.person);',
 		replace: "false;",
-		tests: [`${T}/test/who-may-lines.test.ts`],
-	},
-	{
-		rule: "a Guests group's Who may line is read-only",
-		file: `${T}/who-may-lines.ts`,
-		find: 'if (placed === "guests") return { next: [], reason: messages.message("guestsNoCells") };',
-		replace: "",
 		tests: [`${T}/test/who-may-lines.test.ts`],
 	},
 	{
@@ -3799,8 +4053,8 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "a redemption's check decides what it brings the redeemer into",
 		file: `${T}/invites.ts`,
-		find: "\t\t\t\tdestinationOf(asks.reads, row) !== undefined;",
-		replace: "\t\t\t\ttrue;",
+		find: 'if (into.kind === "refused")',
+		replace: "if (false)",
 		tests: [`${T}/test/invites.test.ts`],
 	},
 	{
@@ -3889,11 +4143,10 @@ const MUTATIONS: readonly Mutation[] = [
 		tests: [`${T}/test/access-rules.test.ts`],
 	},
 	{
-		rule: "an expired link is cleared with no check holding it back",
+		rule: "a gone workspace's link is cleared with no check holding it back",
 		file: `${T}/invites.ts`,
-		find: "\t\tif (row.expires <= Date.now() || !this.#tree.isLive(row.workspace)) {",
-		replace:
-			"\t\tcheck({ permission: makerMay(row) });\n\t\tif (row.expires <= Date.now() || !this.#tree.isLive(row.workspace)) {",
+		find: "\t\tif (!this.#tree.isLive(row.workspace)) {",
+		replace: "\t\tcheck({ permission: makerMay(row) });\n\t\tif (!this.#tree.isLive(row.workspace)) {",
 		tests: [`${T}/test/invites.test.ts`],
 	},
 	{
@@ -3999,8 +4252,8 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "a guest's ticks are capped by what Everyone has in effect, the ticks Everyone's ticks give included",
 		file: `${T}/rules.ts`,
-		find: "const everyone = effectiveTicks(given.kind, given.ticks.get(EVERYONE) ?? NO_NAMES_SET, kinds);",
-		replace: "const everyone = given.ticks.get(EVERYONE) ?? NO_NAMES_SET;",
+		find: "return effectiveTicks(given.kind, given.ticks.get(EVERYONE) ?? NO_NAMES_SET, kinds);",
+		replace: "return given.ticks.get(EVERYONE) ?? NO_NAMES_SET;",
 		tests: [`${T}/test/who-may-lines.test.ts`, `${T}/test/world.test.ts`],
 	},
 	{
@@ -4811,6 +5064,9 @@ const MUTATIONS: readonly Mutation[] = [
 	...RESHAPED,
 	...PEOPLE_PAGES,
 	...MOVES,
+	...NEWCOMER,
+	...OWNERS,
+	...GUESTS_ROWS,
 ];
 
 await mutate(MUTATIONS);

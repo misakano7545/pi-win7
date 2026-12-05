@@ -72,7 +72,8 @@ export const page = defineMessages("things-page", {
 		cellEmpty: (tick: string) => `${tick}: not given`,
 		cellLocked: (tick: string) => `${tick}: an owner's, can't be taken away`,
 		inviteTitle: (name: string) => `Invite to ${name}`,
-		inviteName: "Their name",
+		inviteNote: "Note (optional)",
+		inviteNoteHint: "Only for you, such as “for Leo”. They choose their own name when they join.",
 		member: "Member",
 		guest: "Guest",
 		usesOne: "One use",
@@ -83,6 +84,14 @@ export const page = defineMessages("things-page", {
 		noGroup: "No group",
 		makeLink: "Make the link",
 		inviteLink: "The invite link",
+		inviteLinkFor: (note: string) => `The invite link (${note})`,
+		guestsOutNotice:
+			"Guests were taken out of here, so a guest link can't work. Putting Guests back restores access through the group for its current members.",
+		putGuestsBack: "Put Guests back and make the link",
+		guestsRow: "Everyone who joined by a guest link",
+		takeOutGuestsTitle: "Take out the Guests group?",
+		takeOutGuests: (count: number) =>
+			`${count === 0 ? "It has no members." : count === 1 ? "It has 1 member." : `It has ${count} members.`} Anyone here only through it loses access, and guest links stop working until Guests is put back.`,
 		copy: "Copy",
 		// The person and group pages (target §10) and `/me`'s details.
 		personView: "Person",

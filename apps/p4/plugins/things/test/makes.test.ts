@@ -67,8 +67,9 @@ function rows(given: Record<string, string[]>, withheld: Record<string, string[]
 /** Whom a person, an agent or nobody named counts as: these parties, their named one. */
 const counted = (parties: string[], named?: string): Counted => ({
 	parties,
+	plain: parties,
 	named,
-	guests: false,
+	guests: [],
 	agent: named?.startsWith("agent/") === true,
 });
 
@@ -190,7 +191,13 @@ describe("the meaning rules in what a caller may make (ERNDL-1247)", () => {
 	});
 
 	it("a Guests group's Make follows what Everyone may make, kind by kind: a wildcard, an interface, exceptions", () => {
-		const guest: Counted = { parties: ["group/guests"], named: "person/bo", guests: true, agent: false };
+		const guest: Counted = {
+			parties: ["group/guests"],
+			plain: [],
+			named: "person/bo",
+			guests: ["group/guests"],
+			agent: false,
+		};
 		const made = (r: MakeRows, guests: string[]) => makesOf(r, guest, "person", Plain.name, CATALOG, guests);
 		const any = rows({ everyone: [MAKE_ANY] });
 		assert.ok(mayMake(asPerson(any), Board));
@@ -204,7 +211,7 @@ describe("the meaning rules in what a caller may make (ERNDL-1247)", () => {
 		for (const r of [any, butBoard, rows({ everyone: [makeTick(Login)] })]) {
 			const everyone = makesOf(
 				r,
-				{ ...guest, parties: ["everyone"], guests: false },
+				{ ...guest, parties: ["everyone"], plain: ["everyone"], guests: [] },
 				"person",
 				Plain.name,
 				CATALOG,
@@ -215,15 +222,63 @@ describe("the meaning rules in what a caller may make (ERNDL-1247)", () => {
 	});
 
 	it("a Guests group makes what its workspace kind's guests defaults name where Everyone may", () => {
-		const guest: Counted = { parties: ["group/guests"], named: "person/bo", guests: true, agent: false };
+		const guest: Counted = {
+			parties: ["group/guests"],
+			plain: [],
+			named: "person/bo",
+			guests: ["group/guests"],
+			agent: false,
+		};
 		const everyone = rows({ everyone: [MAKE_ANY, makeTick(Board)] });
 		assert.ok(mayMake(makesOf(everyone, guest, "person", Plain.name, CATALOG, [makeTick(Board)]), Board));
 		// Everyone may not make a board here: neither may the guests, whatever their defaults name.
 		const none = rows({ everyone: [makeTick(Login)] });
 		assert.ok(!mayMake(makesOf(none, guest, "person", Plain.name, CATALOG, [makeTick(Board)]), Board));
 		// Not counted through a Guests group: the defaults give nothing.
-		const notGuest: Counted = { ...guest, guests: false };
+		const notGuest: Counted = { ...guest, plain: guest.parties, guests: [] };
 		assert.ok(!mayMake(makesOf(everyone, notGuest, "person", Plain.name, CATALOG, [makeTick(Board)]), Board));
+	});
+
+	it("splits a guest's parties once: plain groups add no reads of the Guests groups, per kind (Astra)", () => {
+		/** How often a Make answer reads the Guests groups' list, for 4 Guests groups and `plain` other groups. */
+		const reads = (plain: number) => {
+			const guestKeys = Array.from({ length: 4 }, (_, i) => `group/guests${i}`);
+			const plainKeys = Array.from({ length: plain }, (_, i) => `group/plain${i}`);
+			let read = 0;
+			const guests = new Proxy(guestKeys, {
+				get: (list, key, receiver) => {
+					if (typeof key === "string" && /^\d+$/.test(key)) read++;
+					return Reflect.get(list, key, receiver);
+				},
+			});
+			const parties = [...guestKeys, ...plainKeys, "person/bo"];
+			const who: Counted = { parties, plain: [...plainKeys, "person/bo"], named: "person/bo", guests, agent: false };
+			makesOf(rows({ everyone: [MAKE_ANY] }), who, "person", Plain.name, CATALOG, [makeTick(Board)]);
+			return read;
+		};
+		assert.equal(reads(13), reads(1), "12 more plain groups read the Guests groups no more often");
+	});
+
+	it("a Guests group's own Make rows add to its defaults or withhold one, capped by what Everyone may make", () => {
+		const guest: Counted = {
+			parties: ["group/guests"],
+			plain: [],
+			named: "person/bo",
+			guests: ["group/guests"],
+			agent: false,
+		};
+		const made = (r: MakeRows, guests: string[]) => makesOf(r, guest, "person", Plain.name, CATALOG, guests);
+		// Given on the Guests row, Everyone may make it: made.
+		assert.deepEqual(made(rows({ everyone: [MAKE_ANY], "group/guests": [makeTick(Login)] }), []), [Login.name]);
+		// Given on the Guests row, Everyone may not: capped.
+		assert.deepEqual(
+			made(rows({ everyone: [makeTick(Board)], "group/guests": [makeTick(Login)] }), []),
+			[],
+			"the Guests row's Make is capped by what Everyone may make",
+		);
+		// A default withheld on the Guests row: gone, though Everyone may make it.
+		const withheld = rows({ everyone: [MAKE_ANY] }, { "group/guests": [makeTick(Board)] });
+		assert.deepEqual(made(withheld, [makeTick(Board)]), []);
 	});
 });
 

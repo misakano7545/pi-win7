@@ -529,7 +529,7 @@ describe("the rules alone", () => {
 		assert.deepEqual(ownerOwnAnswer("things.workspace", workspaceTicks, { name: "w" }, own).ticks, ["manageTicks"]);
 	});
 
-	it("a Guests group counts as itself only, never Everyone; its ticks live: the kind's guests defaults Everyone has here", () => {
+	it("a Guests group counts as itself only, never Everyone; its ticks the kind's guests defaults Everyone has here", () => {
 		const guestsKinds: KindsLookup = { ...lookup, guestsOf: () => ["read", "draw"] };
 		const bo = { owner: false, groups: [{ party: "group/guests", outside: true, guests: true }] };
 		const withRead = shared([grantOf({})], guestsKinds);
@@ -556,6 +556,120 @@ describe("the rules alone", () => {
 		);
 		const both = personCounts(named, "person/bo", bo);
 		assert.deepEqual(answerOf(named.things.get("sketch")!, both, guestsKinds, 0, SKETCH)?.ticks, ["draw"]);
+	});
+
+	it("a Guests group's rows add to its route and take a default away, each tick capped by Everyone's", () => {
+		const guestsKinds: KindsLookup = { ...lookup, guestsOf: () => ["read"] };
+		const bo = { owner: false, groups: [{ party: "group/guests", outside: true, guests: true }] };
+		const guestsRow = (own: Partial<TickEntry>) =>
+			grantOf({ party: "group/guests", who: who("group/guests"), ...own });
+		const ticksOf = (here: WorkspaceAccess) =>
+			answerOf(here.things.get("sketch")!, personCounts(here, "person/bo", bo), guestsKinds, 0, SKETCH)?.ticks;
+		// Draw given on the Guests row, Everyone here has Draw: the guest draws, besides the Read default.
+		const everyoneDraws = [grantOf({}), grantOf({ tick: "draw" })];
+		assert.deepEqual(ticksOf(shared([...everyoneDraws, guestsRow({ tick: "draw" })], guestsKinds)), ["draw", "read"]);
+		// Everyone here has no Draw: the Guests row's Draw is capped.
+		assert.deepEqual(
+			ticksOf(shared([grantOf({}), guestsRow({ tick: "draw" })], guestsKinds)),
+			["read"],
+			"the Guests row's Draw is capped by Everyone",
+		);
+		// A ✕ on the Guests row's Read takes the default away (the default is no row), here and below.
+		assert.equal(
+			ticksOf(shared([grantOf({}), guestsRow({ gives: false })], guestsKinds)),
+			undefined,
+			"a ✕ on the Guests row takes the default away",
+		);
+		const top = shared(everyoneDraws, guestsKinds);
+		const below = accessOf(top, entries({ id: "b", parent: "w", ticks: [guestsRow({ gives: false })] }), guestsKinds);
+		assert.equal(ticksOf(below), undefined, "withheld below the link");
+		assert.deepEqual(ticksOf(top), ["read"], "the workspace above keeps it");
+		// Its rows give nothing to anyone but its members: Everyone here's answer is unchanged.
+		const counted = { parties: ["everyone"], plain: ["everyone"], named: undefined, guests: [], agent: false };
+		const withRow = shared([grantOf({}), guestsRow({ tick: "draw" })], guestsKinds);
+		assert.deepEqual(answerOf(withRow.things.get("sketch")!, counted, guestsKinds, 0, SKETCH)?.ticks, ["read"]);
+	});
+
+	it("reads Everyone's cap once per answer, however many Guests groups a guest counts through", () => {
+		let reads = 0;
+		const counting: KindsLookup = {
+			...lookup,
+			guestsOf: () => ["read"],
+			givenBy: () => {
+				reads++;
+				return new Set();
+			},
+		};
+		const two = {
+			owner: false,
+			groups: [
+				{ party: "group/guests", outside: true, guests: true },
+				{ party: "group/more", outside: true, guests: true },
+			],
+		};
+		const here = accessOf(
+			ABOVE_THE_ROOT,
+			entries({
+				links: new Map([["sketch", "k"]]),
+				members: new Set(["group/guests", "group/more"]),
+				ticks: [grantOf({})],
+			}),
+			counting,
+		);
+		const counted = personCounts(here, "person/bo", two);
+		assert.deepEqual(counted.guests, ["group/guests", "group/more"]);
+		reads = 0;
+		assert.deepEqual(answerOf(here.things.get("sketch")!, counted, counting, 0, SKETCH)?.ticks, ["read"]);
+		// Everyone's one tick closed once (the cap), the answer's one tick closed once.
+		assert.equal(reads, 2, "the cap read once for both groups");
+	});
+
+	it("splits a guest's parties once: plain groups beside the Guests groups add no reads of them (Astra)", () => {
+		const guestsKinds: KindsLookup = { ...lookup, guestsOf: () => ["read"] };
+		/** How often an answer reads the Guests groups' list, for a person in 4 Guests groups and `plain` other groups. */
+		const reads = (plain: number) => {
+			const groups = [
+				...Array.from({ length: 4 }, (_, i) => ({ party: `group/guests${i}`, outside: true, guests: true })),
+				...Array.from({ length: plain }, (_, i) => ({ party: `group/plain${i}`, outside: false, guests: false })),
+			];
+			const here = { ...ABOVE_THE_ROOT, present: new Set(groups.map(({ party }) => party)) };
+			const counted = personCounts(here, "person/bo", { owner: false, groups });
+			let read = 0;
+			const guests = new Proxy(counted.guests, {
+				get: (list, key, receiver) => {
+					if (typeof key === "string" && /^\d+$/.test(key)) read++;
+					return Reflect.get(list, key, receiver);
+				},
+			});
+			const given = shared([grantOf({})], guestsKinds).things.get("sketch")!;
+			assert.deepEqual(answerOf(given, { ...counted, guests }, guestsKinds, 0, SKETCH)?.ticks, ["read"]);
+			return read;
+		};
+		assert.equal(reads(13), reads(1), "12 more plain groups read the Guests groups no more often");
+	});
+
+	it("splits a guest's parties as it counts them: no comparison of plain groups with the Guests groups (Astra)", () => {
+		const includes = Array.prototype.includes;
+		/** The reads of a 4-long list of Guests group keys while counting a person in 4 Guests groups and `plain` others. */
+		const comparisons = (plain: number) => {
+			const groups = [
+				...Array.from({ length: 4 }, (_, i) => ({ party: `group/guests${i}`, outside: true, guests: true })),
+				...Array.from({ length: plain }, (_, i) => ({ party: `group/plain${i}`, outside: false, guests: false })),
+			];
+			const here = { ...ABOVE_THE_ROOT, present: new Set(groups.map(({ party }) => party)) };
+			let read = 0;
+			Array.prototype.includes = function (this: unknown[], value: unknown, from?: number) {
+				if (this.length === 4 && this[0] === "group/guests0") read += this.length;
+				return includes.call(this, value, from);
+			};
+			try {
+				personCounts(here, "person/bo", { owner: false, groups });
+			} finally {
+				Array.prototype.includes = includes;
+			}
+			return read;
+		};
+		assert.equal(comparisons(13), comparisons(1), "12 more plain groups add no comparisons with the Guests groups");
 	});
 
 	it("the grants of a wide workspace are classified in linear time", () => {

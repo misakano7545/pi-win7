@@ -15,6 +15,7 @@
 import {
 	arr,
 	bool,
+	evolve,
 	int,
 	listOf,
 	lit,
@@ -96,18 +97,8 @@ const MakeArgs = obj({
 	without: opt(Without),
 });
 
-/**
- * A workspace, held by anyone present there (target §8): its info, what the caller may make here, the workspaces right
- * below (`children`: whole and live, followed only while watched: watching it is expanding the node), and every change
- * one of its ticks gives; held inert on a path to where they are present (`info` without facts, `children` toward their
- * presence). `workspace` `""` holds Pi, whatever its id (`useWorkspace()`). Method names differ from tick names
- * (decision 173): Link gives `linkThing`, `unlinkThing`, `moveThing` (things only), `archiveWorkspace` and
- * `removeWorkspace` (a workspace right below); Hide `hideThing`/`setShowsThings`; Rename `renameThing`/`setView`
- * (things) and `renameWorkspace`/`setWorkspaceView` (a live workspace right below); Manage people the people calls
- * (`putIn`, `takeOut`, `hideParty`, `setShowsPeople`, `makeGroup`, `invite`; whom to put in is `PickerList`'s); Manage
- * ticks `setTick`; the internal tick `make` gives `makeThing` and `makeWorkspace`.
- */
-export const Workspace = remote("things.workspace", {
+/** `Workspace` as version 1 declared it (see `Workspace`). */
+const WorkspaceV1 = remote("things.workspace", {
 	version: 1,
 	// `""` is Pi, resolved on the server: a page starts a reader's tree at `useWorkspace()` without naming Pi's id (a
 	// param can't be optional: Chord's params are required scalars).
@@ -193,12 +184,13 @@ export const Workspace = remote("things.workspace", {
 		/**
 		 * An invite link into here (target §10): `member` puts its redeemer in by name, `guest` into this workspace's
 		 * Guests group; for one use (the default) or several, valid `expires` ms (7 days when left out), joining `group`
-		 * too. Answers its path, the secret only in the fragment (kept hashed). Checked in the write: the group's
-		 * manager check passed by the caller, and a group a workspace manages used only at or below it.
+		 * too; `note` the inviter's ("for Leo"), offered to the newcomer, who names themself. Answers its path, the
+		 * secret only in the fragment (kept hashed). Checked in the write: the group's manager check passed by the
+		 * caller, and a group a workspace manages used only at or below it.
 		 */
 		invite: method(
 			obj({
-				name: str({ min: 1, max: 200 }),
+				note: opt(str({ min: 1, max: 200 })),
 				role: oneOf("member", "guest"),
 				uses: opt(oneOf("one", "several")),
 				expires: opt(int({ min: MINUTE, max: 90 * DAY })),
@@ -241,6 +233,31 @@ export const Workspace = remote("things.workspace", {
 		manageTicks: { label: messages.message("tickManageTicks"), gives: ["setTick"] },
 	},
 });
+
+/**
+ * A workspace, held by anyone present there (target §8): its info, what the caller may make here, the workspaces right
+ * below (`children`: whole and live, followed only while watched: watching it is expanding the node), and every change
+ * one of its ticks gives; held inert on a path to where they are present (`info` without facts, `children` toward their
+ * presence). `workspace` `""` holds Pi, whatever its id (`useWorkspace()`). Method names differ from tick names
+ * (decision 173): Link gives `linkThing`, `unlinkThing`, `moveThing` (things only), `archiveWorkspace` and
+ * `removeWorkspace` (a workspace right below); Hide `hideThing`/`setShowsThings`; Rename `renameThing`/`setView`
+ * (things) and `renameWorkspace`/`setWorkspaceView` (a live workspace right below); Manage people the people calls
+ * (`putIn`, `takeOut`, `hideParty`, `setShowsPeople`, `makeGroup`, `invite`, `putGuestsBack`; whom to put in is
+ * `PickerList`'s); Manage ticks `setTick`; the internal tick `make` gives `makeThing` and `makeWorkspace`. Version 1 is
+ * its history's base (`WorkspaceV1`): a workspace's stored tick rows carry their version, so each later version is an
+ * `evolve` of it, and a row written at 1 still reads (`tickMapping`).
+ */
+export const Workspace = evolve(WorkspaceV1, (e) =>
+	e
+		/**
+		 * Puts this workspace's own Guests group back in (target §10): what the invite dialog offers when a guest link is
+		 * refused because Guests are taken out. Nothing while it is in, or before its first guest made it.
+		 */
+		.addMethod("putGuestsBack", obj({}), nul())
+		.changeTick("managePeople", {
+			gives: ["putIn", "takeOut", "hideParty", "setShowsPeople", "makeGroup", "invite", "putGuestsBack"],
+		}),
+);
 
 /**
  * The workspace's internal ticks (decision 173): granted by the admission (`present` to everyone present, `make` while
@@ -378,7 +395,11 @@ const WORKSPACE_INFO: KindInfo = {
 	views: [],
 	interface: undefined,
 	summary: undefined,
-	versions: [{ contract: Workspace, implements: undefined, changes: new Set() }],
+	// Its history (`Workspace`): version 2 added `putGuestsBack` (Manage people gives it).
+	versions: [
+		{ contract: WorkspaceV1, implements: undefined, changes: new Set() },
+		{ contract: Workspace, implements: undefined, changes: new Set(["putGuestsBack:args", "putGuestsBack:result"]) },
+	],
 };
 
 /** The `Workspace` contract as a kind (see `WORKSPACE_INFO`), checked as a kind's declaration is. */

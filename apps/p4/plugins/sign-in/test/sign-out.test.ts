@@ -20,13 +20,18 @@ import {
 	until,
 } from "@earendil-works/p4/v1";
 import { Authenticators, Http, type HttpRequest, type Router } from "@earendil-works/p4/v1/server";
-import { testServer } from "@earendil-works/p4/v1/testing";
+import { person, testServer } from "@earendil-works/p4/v1/testing";
 import { within } from "../../../test/until.ts";
-import { ThingsStore } from "../../things/contract.server.ts";
 import { kindE2E } from "../../things/test/kind-e2e.ts";
 import { SignIns } from "../contract.server.ts";
 import { issuedHere } from "../sign-ins.ts";
 import { request, SIGN_IN, type SignInWorld, signInWorld } from "./support.ts";
+
+/**
+ * The guard of a case whose work is builds, CPU-bound: its apply rebuilds the plugin: 3 s alone, up to 104 s in the
+ * gates (ERNDL-1516; ERNDL-1515 would cut the work). A hang still fails it.
+ */
+const BUILDS = { timeout: 600_000 };
 
 /** A WebSocket to the server's links endpoint signed in with `token`, once it opened. */
 async function linked(port: number, token: string): Promise<WebSocket> {
@@ -46,14 +51,13 @@ const closedOf = (socket: WebSocket) =>
 
 /** Ada, a person of `w`'s store, with a sign-in of hers. */
 async function ada(w: SignInWorld) {
-	const store = await w.host.get(ThingsStore, {}, context);
-	const person = await store.createPerson({ name: "Ada", madeBy: { kind: "plugin", plugin: "test" } }, context);
+	const { id } = await person(w, { name: "Ada" }, context);
 	const signIns = await w.host.get(SignIns, {}, context);
 	const issued = await signIns.issue(
-		{ person: { id: person, name: "Ada" }, provider: "test", subject: person, label: "laptop", kind: "browser" },
+		{ person: { id, name: "Ada" }, provider: "test", subject: id, label: "laptop", kind: "browser" },
 		context,
 	);
-	return { person, signIns, ...issued };
+	return { person: id, signIns, ...issued };
 }
 
 /** Ada's sign-ins left, by id. */
@@ -232,13 +236,12 @@ describe("signing out on p4's server", () => {
 	it("ends the request's own sign-in and answers, then its links close; another of the person's stays", async () => {
 		const server = await testServer({}, context);
 		try {
+			const ada = (await person(server, { name: "Ada" }, context)).id;
 			const [laptop, phone] = await server.host.root(async (ctx) => {
-				const store = await ctx.get(ThingsStore, {});
-				const person = await store.createPerson({ name: "Ada", madeBy: { kind: "plugin", plugin: "test" } }, ctx);
 				const signIns = await ctx.get(SignIns, {});
 				const issue = (label: string) =>
 					signIns.issue(
-						{ person: { id: person, name: "Ada" }, provider: "test", subject: person, label, kind: "browser" },
+						{ person: { id: ada, name: "Ada" }, provider: "test", subject: ada, label, kind: "browser" },
 						ctx,
 					);
 				return [await issue("laptop"), await issue("phone")] as const;
@@ -279,49 +282,50 @@ describe("signing out on p4's server", () => {
 		}
 	});
 
-	it("answers 204 when an apply rebuilt the plugin between the request's authentication and its handler", async () => {
-		const e = await kindE2E(context);
-		try {
-			const issued = await e.t.host.root(async (ctx) => {
-				const person = await (await ctx.get(ThingsStore, {})).createPerson(
-					{ name: "Ada", madeBy: { kind: "plugin", plugin: "test" } },
-					ctx,
+	it(
+		"answers 204 when an apply rebuilt the plugin between the request's authentication and its handler",
+		BUILDS,
+		async () => {
+			const e = await kindE2E(context);
+			try {
+				const ada = (await person(e.t, { name: "Ada" }, context)).id;
+				const issued = await e.t.host.root(async (ctx) => {
+					const signIns = await ctx.get(SignIns, {});
+					const made = await signIns.issue(
+						{
+							person: { id: ada, name: "Ada" },
+							provider: "test",
+							subject: ada,
+							label: "laptop",
+							kind: "browser",
+						},
+						ctx,
+					);
+					return { person: ada, ...made };
+				}, context);
+				const sent = asHttp(request(SIGN_OUT_PATH, { method: "POST", token: issued.token }));
+				let principal: P4Principal | undefined;
+				for (const { authenticate } of (await e.t.host.registry(Authenticators, context)).value) {
+					principal ??= (await authenticate(sent, context)) as P4Principal | undefined;
+				}
+				const handlerOf = (router: Router) => {
+					const route = router.route("POST", SIGN_OUT_PATH);
+					return route === undefined || route === "bad_path" ? undefined : route.handler;
+				};
+				const before = handlerOf((await e.t.host.registry(Http, context)).value);
+				await e.reload("sign-in", SIGN_IN.name);
+				// The rebuilt plugin's route is contributed once its old object closed, after the apply.
+				const router = await until(
+					await e.t.host.registry(Http, context),
+					(now) => handlerOf(now) !== before,
+					within("the rebuilt route", context),
 				);
-				const signIns = await ctx.get(SignIns, {});
-				const made = await signIns.issue(
-					{
-						person: { id: person, name: "Ada" },
-						provider: "test",
-						subject: person,
-						label: "laptop",
-						kind: "browser",
-					},
-					ctx,
-				);
-				return { person, ...made };
-			}, context);
-			const sent = asHttp(request(SIGN_OUT_PATH, { method: "POST", token: issued.token }));
-			let principal: P4Principal | undefined;
-			for (const { authenticate } of (await e.t.host.registry(Authenticators, context)).value) {
-				principal ??= (await authenticate(sent, context)) as P4Principal | undefined;
+				const handler = handlerOf(router)!;
+				const answer = await e.t.host.root((ctx) => handler(sent, ctx), context, { principal });
+				assert.deepEqual(answer, { kind: "json", value: null, status: 204 });
+			} finally {
+				await e.close();
 			}
-			const handlerOf = (router: Router) => {
-				const route = router.route("POST", SIGN_OUT_PATH);
-				return route === undefined || route === "bad_path" ? undefined : route.handler;
-			};
-			const before = handlerOf((await e.t.host.registry(Http, context)).value);
-			await e.reload("sign-in", SIGN_IN.name);
-			// The rebuilt plugin's route is contributed once its old object closed, after the apply.
-			const router = await until(
-				await e.t.host.registry(Http, context),
-				(now) => handlerOf(now) !== before,
-				within("the rebuilt route", context),
-			);
-			const handler = handlerOf(router)!;
-			const answer = await e.t.host.root((ctx) => handler(sent, ctx), context, { principal });
-			assert.deepEqual(answer, { kind: "json", value: null, status: 204 });
-		} finally {
-			await e.close();
-		}
-	});
+		},
+	);
 });

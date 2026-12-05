@@ -1,4 +1,4 @@
-// The mutation check (testing.md rule 9; `test/mutate.ts`) for the providers plugin's rules, the harness's
+// The mutation check (testing.md rule 12; `test/mutate.ts`) for the providers plugin's rules, the harness's
 // interface-wide parts and readiness, and the things layer's `model` requirement. Run by hand (through `heavy.sh
 // test`), not by `npm test`:
 //   node --conditions=source --disable-warning=ExperimentalWarning plugins/providers/test/mutations.ts [--rule=<rule>...]
@@ -21,6 +21,62 @@ const MUTATIONS: readonly Mutation[] = [
 		find: "drop(id);\n\t\t\t\t\t\treturn { flow: found.flow, credential: found.credential };",
 		replace: "return { flow: found.flow, credential: found.credential };",
 		tests: [`${P}/test/model-provider.test.ts`],
+	},
+	{
+		rule: "reload keeps a live credential preparation",
+		file: `${P}/model-provider-store.ts`,
+		find: "if (recovery.value.incarnation === incarnation) return;",
+		replace: "",
+		tests: [`${P}/test/reload.test.ts`],
+		fails: "reload discarded the live credential preparation",
+	},
+	{
+		rule: "the recovery checkpoint survives reopening the store",
+		file: `${P}/model-provider-store.ts`,
+		find: "\tpersist: true,\n\tcheckpointWhen: () => true,",
+		replace: "",
+		tests: [`${P}/test/reload.test.ts`],
+		fails: "reopening discarded the live credential preparation",
+	},
+	{
+		rule: "a pending sign-in blocks refresh",
+		file: `${P}/model-provider-store.ts`,
+		find: 'if ((await tx.get(pendingCredentials, { thing })) !== undefined) return { kind: "pending" } as const;',
+		replace: "",
+		tests: [`${P}/test/model-provider-store.test.ts`],
+		fails: "refreshed while sign-in owned the pending row",
+	},
+	{
+		rule: "refresh requires the leased credential revision",
+		file: `${P}/model-provider-store.ts`,
+		find: 'if (revision !== row.revision) throw new Error("providers: the credential changed");',
+		replace: "",
+		tests: [`${P}/test/model-provider-store.test.ts`],
+		fails: "authorization accepted an untracked Secrets revision",
+	},
+	{
+		rule: "an unreadable preparation does not block Provider startup",
+		file: `${P}/model-provider-store.ts`,
+		find: "// No proof of a commit or non-commit. Leave this account fenced and check the next.\n\t\t\t\t\t\t\tcontinue;",
+		replace: "throw error;",
+		tests: [`${P}/test/recovery.test.ts`],
+		fails: "an unreadable preparation blocked Provider startup",
+	},
+	{
+		rule: "recovery checks the next preparation after an unreadable one",
+		file: `${P}/model-provider-store.ts`,
+		find: "// No proof of a commit or non-commit. Leave this account fenced and check the next.\n\t\t\t\t\t\t\tcontinue;",
+		replace: "break;",
+		tests: [`${P}/test/model-provider-store.test.ts`],
+		fails: "recovery left a later readable preparation",
+	},
+	{
+		rule: "sign-in reports an unreadable credential instead of polling",
+		file: `${P}/model-provider-store.ts`,
+		find: "await withSecret(secrets, { thing, token: row.token }, () => null, ctx);",
+		replace: "",
+		tests: [`${P}/test/recovery.test.ts`],
+		fails: "signing in again did not report the missing vault key",
 	},
 	{
 		rule: "a failed refresh refuses at once for a while",

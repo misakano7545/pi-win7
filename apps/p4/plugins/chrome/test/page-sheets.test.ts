@@ -122,15 +122,14 @@ describe("the phone's sheets", { skip: BROWSER_SKIP }, () => {
 				await page.open(pathTo([pi, A, C], "?app=test-app.app"));
 				await page.browser.click("[data-place]");
 				const href = (selector: string) =>
-					page.browser.evaluate(`document.querySelector('[data-places-sheet] ${selector}')?.getAttribute("href")`);
+					`document.querySelector('[data-places-sheet] ${selector}')?.getAttribute("href")`;
+				// The entries' places follow the path's rows, which may come after the sheet drew: wait for each link.
 				await page.browser.wait(
-					`document.querySelector('[data-places-sheet] [data-switcher-app="test-home.launcher"]') !== null`,
+					`${href(`[data-switcher-app="test-home.launcher"]`)} === ${JSON.stringify(pathTo([pi, A, C], "?app=test-home.launcher"))}`,
 				);
-				assert.equal(
-					await href(`[data-switcher-app="test-home.launcher"]`),
-					pathTo([pi, A, C], "?app=test-home.launcher"),
+				await page.browser.wait(
+					`${href(`[data-switcher-root="${A}"]`)} === ${JSON.stringify(pathTo([pi, A, C], "?app=test-app.app"))}`,
 				);
-				assert.equal(await href(`[data-switcher-root="${A}"]`), pathTo([pi, A, C], "?app=test-app.app"));
 				await page.browser.click(`[data-places-sheet] [data-switcher-app="test-home.launcher"]`);
 				await at(page, pathTo([pi, A, C], "?app=test-home.launcher"));
 			},
@@ -147,7 +146,11 @@ describe("the phone's sheets", { skip: BROWSER_SKIP }, () => {
 				await page.open(start);
 				await page.browser.click("[data-place]");
 				const entry = `[data-places-sheet] [data-switcher-app="test-home.launcher"]`;
-				await page.browser.wait(`document.querySelector('${entry}') !== null`);
+				// Aimed once the sheet is in place and the entry at its place: its link follows the path's rows.
+				await page.browser.wait(
+					`document.querySelector('${entry}')?.getAttribute("href") === ${JSON.stringify(pathTo([pi, A, C], "?app=test-home.launcher"))}`,
+				);
+				await page.browser.settled(`[data-sheet-frame="drawer"]`);
 				const pages = await openPages(page);
 				await clickElsewhere(page, entry, "ctrl");
 				await eventually(

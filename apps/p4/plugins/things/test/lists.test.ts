@@ -1,7 +1,8 @@
 // The lists' rows and orders (`lists.ts`): the things lists order nearest last (by `level`, then the key), every other
 // whole list by its key alone (`id`: the page sorts by name); the archived fold by its folded name, the id breaking
 // ties; the management row is a thing row with `onlyHere`, and a thing row refuses it (rows are closed objects); a
-// child row's presence is tagged, an inert one with no facts.
+// child row's presence is tagged, an inert one with no facts; the people rows' contracts change their declaration only
+// with their version.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -9,14 +10,18 @@ import {
 	ArchivedRowOrder,
 	ChildRow,
 	ChildRowOrder,
+	Locate,
 	ManagedRow,
 	PartyRowOrder,
+	PeopleList,
 	PickerRowOrder,
 	type ThingListRow,
 	ThingListRow as ThingListRowSchema,
 	ThingRowOrder,
+	Workspace,
 } from "@earendil-works/p4/v1";
 import { checkValue } from "@earendil-works/p4/v1/server";
+import { ThingsStore } from "../contract.server.ts";
 
 const row = (id: string, name: string, hidden = false, level = 0): ThingListRow => ({
 	id,
@@ -51,6 +56,8 @@ describe("the lists' orders", () => {
 			unnamed: false,
 			from: null,
 			hidden: false,
+			owner: false,
+			guests: false,
 		});
 		assert.deepEqual(
 			[party("p2", "a"), party("p1", "b")].sort((a, b) => PartyRowOrder.compare(a, b)).map(({ id }) => id),
@@ -110,5 +117,26 @@ describe("the rows", () => {
 		);
 		const leaked = { id: "w", kind: "things.plain", name: "W", presence: { kind: "inert", touchedAt: 1 } };
 		assert.notEqual(checkValue(ChildRow, leaked), undefined);
+	});
+});
+
+// Astra, ERNDL-1524 round 1: `PartyRow.owner` changed six declarations at unchanged versions. The lists the page holds
+// moved to version 2; a move's report keeps its row without `owner`, so `Workspace` (whose version reads stored tick
+// rows) and the store's contract did not change. ERNDL-1502: `PartyRow.guests` moved the lists to 3 (the report's row
+// still without it); `putGuestsBack` moved `Workspace` to 2 (an `evolve` of 1: stored tick rows keep reading) and the
+// store to 5 (with a refusal's reason).
+describe("the people rows' contracts", () => {
+	it("change their declaration only with their version", () => {
+		const pinned = [PeopleList, Locate, Workspace, ThingsStore].map(({ name, version, fingerprint }) => [
+			name,
+			version,
+			fingerprint,
+		]);
+		assert.deepEqual(pinned, [
+			["things.people-list", 3, "c47b082cca3707e9"],
+			["things.locate", 3, "cf84a2daaf929655"],
+			["things.workspace", 2, "fe01e14f50d34222"],
+			["things.store", 5, "8e77988ba2031392"],
+		]);
 	});
 });

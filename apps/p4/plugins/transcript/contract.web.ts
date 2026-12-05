@@ -6,6 +6,7 @@
 // the first by plugin name wins, a second is reported. Tokens, types and registrations only: the base bundle carries
 // this file; the components behind the tokens are the transcript plugin's web facet's (`web.tsx`).
 
+import type { ImageReference } from "@earendil-works/p4/v1";
 import {
 	type Context,
 	type ConversationKey,
@@ -20,7 +21,6 @@ import {
 import { defineComponent, type EntryRecord } from "@earendil-works/p4/v1/web";
 import type { ComponentType, ReactNode, Ref } from "react";
 import { collect } from "../things/collect.ts";
-import type { ImageReference } from "./contract.ts";
 
 /**
  * What a transcript shows and reports: a session's conversation, and `onShown`, called with the newest answer's time
@@ -72,9 +72,8 @@ export type ComposerProps = {
 	readonly workspace: string;
 	/**
 	 * Sends the message's text. The field empties at once; a rejected send comes back before what was written since
-	 * (several in the order they were sent), with the reason above the field (for `REFUSED_WITH_NOTICE`, `notice` gives
-	 * the reason). Until it settles the message lives only in the page (a page load before then loses it). Read at send
-	 * time: a new function each render is fine.
+	 * (several in the order they were sent), with the reason above the field. Until it settles the message lives only
+	 * in the page (a page load before then loses it). Read at send time: a new function each render is fine.
 	 */
 	readonly send: (text: string, context: Context) => Promise<unknown>;
 	/**
@@ -121,12 +120,6 @@ export type Quote =
 	 * `key`.
 	 */
 	| { readonly kind: "answer"; readonly key: string; readonly markdown: string };
-
-/**
- * What a placing view's `send` rejects with when its `notice` says why (a model pick refused before the message could
- * go): the text comes back, with no second notice. A string, so it compares equal across plugin bundles.
- */
-export const REFUSED_WITH_NOTICE = "transcript.composer.refused-with-notice";
 
 /**
  * The composer (see `ComposerProps`), on Elanor's `Composer`: words and chips (mentions, long pastes, quoted answers)

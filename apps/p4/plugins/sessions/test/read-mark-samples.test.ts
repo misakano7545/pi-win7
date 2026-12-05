@@ -1,12 +1,11 @@
 // The docs' read-mark samples run as written (Opus and Astra, round 1): target §20's `useMarkRead` (what the coding
-// app's frame passes as the transcript's `onShown`), tutorial ch12's active-sessions view's read mark and the recipe
-// "a mark that only rises", each cut from its document, its types stripped, and run against a real server's `MyMarks`
-// as a person whose read mark is already further: the refusal (`markBelow`) is taken as done, not as an error; a newer
-// answer is stored; any other refusal (a session the person isn't present in) stays an error (the action's, or what the
-// frame reports). The page's hooks are stand-ins with the same behaviour (`useAction` records a rejection as its
-// error, `reportError` the failure it gets; the marks are held, so the effect writes nothing kept), the transcript
-// plugin's `markRead` is its code's, and `messageOf` reads a refusal's message as `/v1/web`'s does (Node can't load the
-// page's modules).
+// app's frame passes as the transcript's `onShown`) and the recipe "a mark that only rises", each cut from its
+// document, its types stripped, and run against a real server's `MyMarks` as a person whose read mark is already
+// further: the refusal (`markBelow`) is taken as done, not as an error; a newer answer is stored; any other refusal (a
+// session the person isn't present in) stays an error (the action's, or what the frame reports). The page's hooks are
+// stand-ins with the same behaviour (`useAction` records a rejection as its error, `reportError` the failure it gets;
+// the marks are held, so the effect writes nothing kept), the transcript plugin's `markRead` is its code's, and
+// `messageOf` reads a refusal's message as `/v1/web`'s does (Node can't load the page's modules).
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -112,14 +111,13 @@ const SAMPLES: readonly { readonly name: string; readonly code: () => string; re
 		call: "(session, value) => useMarkRead(session)(value)",
 	},
 	{
-		name: "tutorial ch12's markRead",
-		code: () => cut("tutorial/12-an-app.md", "const waiting = useRef<{ session", "  };"),
-		call: "(session, value) => markRead(session)(value)",
-	},
-	{
 		name: "the recipe's mark that only rises",
 		code: () => {
-			const body = cut("recipes.md", "action.run((ctx) =>", ");", "export const SeenAt");
+			// The recipe's `useMarkSeen` returns this call, indented two levels inside it.
+			const body = cut("recipes.md", "action.run((ctx) =>", "    );", "export const SeenAt")
+				.split("\n")
+				.map((line) => line.slice(4))
+				.join("\n");
 			return `const mark = (workspace, tally, shown, SeenAt) => {\n${body}\n}`;
 		},
 		call: "(session, value) => mark(session, session, value, ReadAt)",

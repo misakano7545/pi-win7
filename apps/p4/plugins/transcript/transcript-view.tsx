@@ -5,7 +5,7 @@
 // writes no read mark. Without Read it says so; while the feed loads, a skeleton.
 
 import { Message, Prose, SkeletonText, Text } from "@earendil-works/elanor-react";
-import { withTicks } from "@earendil-works/p4/v1";
+import { AgentConversation, withTicks } from "@earendil-works/p4/v1";
 import {
 	type AssistantMessage,
 	useHeld,
@@ -16,7 +16,6 @@ import {
 } from "@earendil-works/p4/v1/web";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { answerOf, contentOf, imagesOf, saidOf, textOf } from "./content.ts";
-import { TranscriptFeed } from "./contract.ts";
 import type { Quote, TranscriptProps } from "./contract.web.ts";
 import type { ConversationModel, ConversationModels, FeedRef } from "./conversation-model.ts";
 import type { Estimable, RowEstimator } from "./list/estimate.ts";
@@ -42,7 +41,7 @@ export type TranscriptParts = {
 /** The transcript of a session's conversation (see the file's head). */
 export function TranscriptView(props: TranscriptProps & { readonly parts: TranscriptParts }) {
 	const { t } = useMessages(messages);
-	const ref = useHeld(TranscriptFeed, { session: props.session, conversation: props.conversation });
+	const ref = useHeld(AgentConversation, { session: props.session, conversation: props.conversation });
 	const live = useLive(ref);
 	const state = useRefState(ref);
 	const reader = withTicks(live, "read");
@@ -246,6 +245,13 @@ function estimable(row: AnyRow, model: ConversationModel): Estimable {
 		}
 		case "answer":
 			return { kind: row.kind, chars: answerOf(row.entry.model![0] as AssistantMessage).text.length, images: [] };
+		case "streaming": {
+			// Its text so far, as an answer's: the estimator learns from each frame's height, which grows with the text (the
+			// thinking is folded under "Thought").
+			const partial = model.live.get("answer");
+			const chars = partial === undefined ? 0 : answerOf(partial as unknown as AssistantMessage).text.length;
+			return { kind: row.kind, chars, images: [] };
+		}
 		case "queued": {
 			const input = model.live.get("queued").find((each) => each.id === row.id);
 			return { kind: row.kind, chars: textOf(saidOf(input?.entry, input?.content).content).length, images: [] };

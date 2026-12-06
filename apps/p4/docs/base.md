@@ -10,7 +10,7 @@ pages, clients    reach everything through the server (WebSocket /chord, a sign-
       │
    server         one per Pi, host Server(): its store, HTTP, every server facet, the route to session workers
       │           one IPC link per worker; relays clients' holds and calls
-session workers   one process per session, host Session({ id }): its own lock, store and worker facets
+session workers   one process per session, host Session({ session }): its own lock, store and worker facets
 ```
 
 Beside them: the **supervisor** (restarts a crashed background server, 1 s doubled per crash in a row, at most 30 s: `src/supervisor.ts:21`), the
@@ -23,13 +23,16 @@ Beside them: the **supervisor** (restarts a crashed background server, 1 s doubl
 | `files.ts` | the data directory (`~/.pi/p4/<name>` or `--dir`), private modes, `openPrivateStore`, `writePrivate` |
 | `server.ts`, `worker.ts` | the bootstraps: socket or session lock, store, host, plugins, the route, `ServerRuntime`, `WorkerRuntime` |
 | `app.ts` | `P4Principal`, `callerKey`, `API`, `KINDS` (facet kinds and their host packages) |
+| `api/v1/ids.ts`, `api/v1/test-ids.ts` | the typed ids (`WorkspaceId`, `SessionId`, `ThingId`, keys, `KindName`, `EpochMs` with `epochNow`, `epochPlus`, `epochOf` and `NO_TIME`, `FolderPath`, `WorkspacePath`, `ViewId`, `PI_WORKSPACE`; target §2) and the tests' `ids` (`/v1/testing`) |
 | `applying.ts`, `apply-records.ts`, `base-code.ts`, `observed-plugins.ts`, `plugin-failures.ts` | the apply path, its record, base-change detection, the plugins view |
 | `links.ts`, `route-recovery.ts`, `closing-link.ts`, `current-workers.ts` | open links per sign-in; restarts held against an unsettled start; each session's current worker |
 | `install.ts`, `codemode-worker.ts` | checkout or release layout, the worker's entry and V8 flags |
 | `api/v1/`, `web/` | the API (below); the page base ([page.md](page.md)): one slot, `PageRoot`, the chrome fills |
 
-**Principals are identity only:** `{ kind: "person", id, name, signIn? }`, `{ kind: "worker", session }`,
-`{ kind: "server" }`. Every host keys principals by `callerKey` (`person:<id>`), the one writer of that text: a
+**Principals are identity only:** `{ kind: "person", person, name, signIn? }` (a `PersonId`), `{ kind: "worker",
+session }` (a `SessionId`), `{ kind: "server" }`. A session worker's host address is `Session({ session })`. Every host
+keys principals by `callerKey` (`person:<id>`, a `CallerKey`), the one writer of that text with the things layer's
+`callerKeyOf`: a
 person's phone and laptop are one caller. What someone may do, being the owner included, is data admissions read.
 The route to workers (`admitRoute`) lets the server in, never a worker, and a person by `SessionAccess`
 ([sessions.md](sessions.md)).
@@ -52,7 +55,7 @@ A command is a plugin's contribution, never the base's (the control plugin's):
 
 ```ts
 // plugins/control/server.ts
-contribute(host, "control.stop", (self) => {
+contribute(host, controlPlugin.id("stop"), (self) => {
 	const runtime = self.registry(ServerRuntime);
 	self.contribute(ServerCommands, {
 		name: "stop",
@@ -78,9 +81,9 @@ contribute(host, "control.stop", (self) => {
 - **The worker** takes its session's `processLock` before it opens its store, so a successor waits for the previous
   worker's exit. It says `locked`, `ready`, `reloaded` (control messages beside the link's frames on IPC,
   `src/api/v1/control.ts`). Stopping, it closes its host, then its store, and exits within 3 s (`FORCED_EXIT_MS`, `src/worker.ts:27`).
-- **Idle:** the runner's worker facet calls `close` after `idleMs` (5 min, `src/server.ts:140`; 300 ms under `testServer`) with no
-  references, calls, jobs or lingering objects and a `WorkerBusy` sum of 0. `end()` runs the `atEnd` steps, then
-  closes; an ending worker takes no reload.
+- **Idle:** the runner's worker facet calls `close` after `idleMs` (5 min, `src/server.ts:151`; 300 ms under
+  `testServer`) with no references, calls, jobs or lingering objects and a `WorkerBusy` sum of 0. `end()` runs the
+  `atEnd` steps, then closes; an ending worker takes no reload.
 - **The exit counts** once its link closed and the commits its calls queued settled. Runners report each worker's
   plugins through `ServerRuntime.workerReported`.
 
@@ -97,15 +100,15 @@ contribute(host, "control.stop", (self) => {
 plugin file they re-export** (each built-in kind's `contract.ts`, the things layer's shared files), and Chord.
 `test/bases.test.ts` lists them.
 
-**One apply path:** `ServerRuntime.apply`, behind `p4 apply`, `control.plugins`' `apply()` and `testServer.apply`.
+**One apply path:** `ServerRuntime.apply`, behind `p4 apply`, `ControlPlugins`' `apply()` and `testServer.apply`.
 One at a time; a requester's abort counts only before the rollout's first step; recorded in
-`server/last-apply.json`. Base files are recorded at the first apply or once the owner holds `control.plugins`.
+`server/last-apply.json`. Base files are recorded at the first apply or once the owner holds `ControlPlugins`.
 
 ## The API surface
 
 | Entry point | For | Holds (target-api §2 lists every name) |
 | --- | --- | --- |
-| `@earendil-works/p4/v1` | every facet; browser-safe | Chord's root, context helpers, `defineFacet`, `Server`, `Session`, `contribute`, `until`, `checkValue`, `withTicks`, `reportError`; the things layer's shared names, every built-in kind and contract |
+| `@earendil-works/p4/v1` | every facet; browser-safe | `plugin` (every name a plugin declares, target §2 "Names"), Chord's root less its definers of names, context helpers, `defineFacet`, `Server`, `Session`, `contribute`, `until`, `checkValue`, `pathName`, `idOfPath`, `withTicks`, `reportError`; the things layer's shared names, every built-in kind and contract |
 | `/v1/server` | server facets | Chord's HTTP surface, `ServerRuntime`, `WorkerRunners`, `WorkerRunnerWraps`, `LinkOpened`, `ServerCommands`, `SessionAccess`, control messages, `processLock`, token helpers, `thingServer` and the things layer's server objects |
 | `/v1/worker` | worker facets | `WorkerRuntime`, `WorkerBusy`, Durable's and pi-ai's worker surface, the harness's parts, `chord`, `admitBySessionAccess` |
 | `/v1/web` | web facets | Chord's React bindings, `PageRoot`, `PageConnection`, component tokens, the route, icons, the things page side, chrome and layout |
@@ -154,7 +157,7 @@ Test what a plugin contributes to the base at the lowest tier that runs it: a co
 - **Worker memory:** the budget is [testing.md](testing.md)'s; the base serves it with the V8 flags in `install.ts`
   and no server modules in a worker.
 - **Lazy:** the page base builds at the first page request or apply, base records at the first apply (or once the
-  owner holds `control.plugins`). A server that served no page and applied nothing has paid for neither.
+  owner holds `ControlPlugins`). A server that served no page and applied nothing has paid for neither.
 - **A worker start** is a fork, a lock, a store and plugin evaluation; the compile cache is flushed, so the next
   starts warm. The runner's stand-in worker imports `src/api/v1/control.ts` alone, not `/v1/server`, whose import its
   comment puts at 350 to 500 ms per start (`plugins/runner/test/stand-in.ts:14`).
@@ -223,21 +226,21 @@ refused a hard link. A process says its state over IPC or a marker file; a priva
 
 Under `apps/p4/`:
 
-- `src/server.ts:549-573` `serverCoreFacet`: serving registries: one value, first wins with a reported conflict, a
+- `src/server.ts:561-585` `serverCoreFacet`: serving registries: one value, first wins with a reported conflict, a
   list in plugin order, keyed by name.
-- `src/server.ts:575-610` `linkOpened`, `disposerOf`, `isolated`: each plugin's hook on its own; a disposer that
+- `src/server.ts:587-624` `linkOpened`, `disposerOf`, `isolated`: each plugin's hook on its own; a disposer that
   keeps no request.
-- `src/server.ts:619-626` `admitRoute`; `src/api/v1/admit-by-session-access.ts:26-50` `admitBySessionAccess`: live admission over
-  `SessionAccess`.
-- `src/server.ts:432-458` `usedRunner` (recomposed only on an identity change; `next` waits with `until`);
+- `src/server.ts:633-640` `admitRoute`; `src/api/v1/admit-by-session-access.ts:26-50` `admitBySessionAccess`: live
+  admission over `SessionAccess`.
+- `src/server.ts:444-470` `usedRunner` (recomposed only on an identity change; `next` waits with `until`);
   `:484-494` `closeAll` (last first, each runs, one `AggregateError`).
 - `src/worker.ts:185-213` `workerEnding` (latch, `allSettled`, then `close`); `:228-233` `workerCoreFacet`.
 - `src/current-workers.ts`; `src/followed-value.ts` (a `self.follow` source); `src/app.ts:13-17`, `:75-84`.
-- `src/api/v1/index.ts:201-210` `contribute`, `:218-239` `until`.
+- `src/api/v1/index.ts:232-241` `contribute`, `:249-270` `until`.
 - Contracts to cite per field: `src/api/v1/server.ts:153-223` (`ServerRuntime`), `:285-373` (runner, wraps),
   `:400-414` (tokens); `src/api/v1/worker.ts:132-185`; `src/api/v1/session-access.ts`, `check-value.ts`,
   `chord-scope.ts`.
-- The server's start: `src/server.ts:276-300` (the route), `:324-348` (`ServerRuntime`), `:349-360` (core facets).
+- The server's start: `src/server.ts:288-312` (the route), `:336-360` (`ServerRuntime`), `:361-372` (core facets).
 - Tests: `test/until.ts`; `src/api/v1/testing.ts:88-140` (`testPlugin`), `:259-446` (`testServer`).
 
 ## Don't copy

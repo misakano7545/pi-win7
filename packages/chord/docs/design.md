@@ -854,7 +854,8 @@ host.serve(Notes, ({ session }, principal, admitted, self) => ({
   at runtime (its own fingerprint, with the contract's ticks and what they give, is what a reload's staging compares).
   `evolve`'s `admission(schema)` replaces it (the last edit of a version). `local` types have none. Section 6.
 - **Names** (owner, 2026-10-27): object type names, host kind names, document (`defineDocument`) and job (`defineJob`)
-  names use `[a-z0-9@/._~-]`, lowercase, checked at declaration (they become SQL table names in the store, joined with `:`).
+  names use `[a-z0-9@/._-]`, lowercase, checked at declaration (they become SQL table names in the store, joined with `:`;
+  no `~`, so an app may delimit names and ids made of them with it: decisions "Names lose `~`").
 - **Keyed state members** (owner, 2026-10-26; `local` contracts only): `members: { notes: keyed(NoteSchema) }`; the
   provider returns a keyed document handle; a consumer on the same host takes `ref.notes.at(key)` in its factory (a
   counted pin: the key stays loaded while the consumer lives) or `ref.notes.watch(key, ctx)`/`get(key, ctx)` anywhere;
@@ -953,7 +954,9 @@ host.serve(Notes, ({ session }, principal, admitted, self) => ({
   of string literals, constraints allowed (`str({ pattern })`, `int({ min: 0 })`); no defaults, optional, nested or
   unknown fields. Checked for every caller with one compiled closed-object pi-schema check (a missing or extra field
   fails `invalid/params`). The identity key is the field values in declared order, each escaped, joined with `|`.
-  Params are never copied or frozen: the object keeps the caller's object, immutable by convention.
+  Params are never copied or frozen: the object keeps the caller's object, immutable by convention. A branded field
+  (`str<WorkspaceId>()`, any string or number subtype, §27 "Schema helpers") is a `str()` in every respect but its
+  type: `ParamsOf` gives the brand, so a swapped id is a type error, and the fingerprint is the plain field's.
 - **Arguments (R7, Q12, Q15):** always validated with the provider's schema, whoever the caller is (trusted code is
   not type-checked code: plugins are bundled without type checks), never with a schema a peer sent; object schemas are
   closed (`obj()` sets `additionalProperties: false`), so an unknown field fails `invalid/args` instead of being
@@ -1838,7 +1841,9 @@ host.serve(DraftStore, (_, self) => {               // local, empty params: may 
   claims"): a table by its SQL name `"<owner>:<table>"`, documents by `(owner, namespace)`; an object claims under its
   type, `StoreStorage.open(store, owner, ctx)` under `owner` (two harnesses on one store under two names are fine).
 - **Tables in a transaction (owner, 2026-10-26):** the table handle first, keys as objects with exactly the key
-  columns, reads async, writes synchronous and buffered like a draft's ops (checked and staged, no I/O; written in the
+  columns, each typed as its column (`KeyOf`: a brand kept, a `host(...)` column's an address), so a swapped or plain
+  value where a branded key column belongs is a type error in `tx.get`, `update`, `delete`, `table.get` and a cache's
+  lookups (ERNDL-1537); reads async, writes synchronous and buffered like a draft's ops (checked and staged, no I/O; written in the
   commit step or dropped on failure); no write shorthands on the handle:
 
   ```ts
@@ -4917,6 +4922,22 @@ const accepted = checkAccepts(NotesV2, {
   rejected; bytes are a `{ type: "bytes" }` data marker. Schemas are deep-copied into a private history (never frozen; immutable by convention).
 - **Schema helpers:** `str num int bool nul lit oneOf union obj arr map opt bytes unknown` and `type Static`; the state
   member marks `listOf(Row)` and `whileFollowed(schema)` (section 5).
+- **Brands** (ERNDL-1537): `Brand<B, N>` is `B` (`string` or `number`) told apart by name `N` in the types only, and
+  `str<T>()`, `int<T>()`, `num<T>()` take any subtype `T` of `string` or `number`: a `Brand` (`type WorkspaceId =
+  Brand<string, "workspace">; const WorkspaceId = str<WorkspaceId>()`), another library's brand (Durable's ids:
+  `int<EntryId>()`), or a literal union, which is the author's promise, not a check (`oneOf` checks). The schema is the
+  plain one: the same JSON, the same check (bounds, patterns and defaults kept), the same normal form, so a contract, a
+  table, a `json(...)` column or a document fingerprints as with the plain helper, and adding or changing a brand bumps
+  no version. `Static` carries the type through params, state, methods, events, lists, columns, rows and query
+  conditions, so a value of one brand where another belongs is a type error: a key object takes each key column's
+  own type, and `eq`, `ne`, `lt`, `lte`, `gt`, `gte` and `inArray` infer from the column alone (`NoInfer` on the value),
+  so a parent brand, another brand or a plain string where a branded column is compared is refused and a sub-brand
+  passes; compare as the wider type by naming it (`inArray<ThingId>(r.machine, things)`). A brand's
+  names are keys of one type-level tag record, so brands stack: `WorkspaceId & Brand<string, "session">` is both (a
+  sub-brand: it passes as a `WorkspaceId`, not the reverse). A brand is a promise, not a check: nothing tells a branded
+  value apart at run time, so an app makes each brand's values in one place, with one cast, and reads the rest back
+  typed through its schemas. The branded overload is each helper's last, so `ReturnType<typeof str>` names it: name
+  `StringSchema`, `IntegerSchema` or `NumberSchema` instead (each with an optional type parameter).
 - Chord wraps state mappings as a derive and diffs per object and version (section 22); members an old consumer does not know do
   not appear.
 ---

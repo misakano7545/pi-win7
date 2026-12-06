@@ -5,16 +5,17 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { ModelChoice } from "@earendil-works/p4/v1";
+import { type ModelChoice, ModelProviderV1 } from "@earendil-works/p4/v1";
+import { ids } from "@earendil-works/p4/v1/testing";
 import { type Pending, pickedChoice, shownPick } from "../model-choice.ts";
 
-const A: ModelChoice = { provider: "p", model: "a", thinking: "medium" };
-const B: ModelChoice = { provider: "p", model: "b", thinking: "medium" };
+const A: ModelChoice = { provider: ids.thing("p", ModelProviderV1), model: ids.model("a"), thinking: "medium" };
+const B: ModelChoice = { provider: ids.thing("p", ModelProviderV1), model: ids.model("b"), thinking: "medium" };
 const ENTRY = {
-	provider: "p",
+	provider: ids.thing("p", ModelProviderV1),
 	providerName: "Provider",
 	model: {
-		id: "b",
+		model: ids.model("b"),
 		name: "B",
 		reasoning: true,
 		contextWindow: 1000,
@@ -40,8 +41,8 @@ describe("the pick shown", () => {
 describe("what a pick sets", () => {
 	it("a model keeps the thinking level, medium without a choice", () => {
 		assert.deepEqual(pickedChoice({ ...A, thinking: "high" }, { kind: "model", entry: ENTRY }), {
-			provider: "p",
-			model: "b",
+			provider: ids.thing("p", ModelProviderV1),
+			model: ids.model("b"),
 			thinking: "high",
 		});
 		assert.deepEqual(pickedChoice(null, { kind: "model", entry: ENTRY }), B);

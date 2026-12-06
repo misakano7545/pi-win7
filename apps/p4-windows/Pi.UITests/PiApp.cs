@@ -15,6 +15,7 @@ using System.Runtime.InteropServices;
 using FlaUI.Core;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
+using FlaUI.Core.Exceptions;
 using FlaUI.Core.Input;
 using FlaUI.Core.WindowsAPI;
 using FlaUI.UIA3;
@@ -150,7 +151,7 @@ sealed partial class PiApp : IDisposable
 			?? throw new InvalidOperationException("PI_APP names no app: run tools/vm ui-test");
 
 	/// <summary>Waits until the cover went and the page's control is there, both in one look.</summary>
-	public void WaitForPage() => Until(() => "the page shown", () => Shown);
+	public void WaitForPage() => Until(() => $"the page shown (the cover says {CoverSays})", () => Shown);
 
 	/// <summary>Waits until the cover is up.</summary>
 	public void WaitForCover() => Until(() => "the cover up", () => CoverUp == true);
@@ -205,10 +206,90 @@ sealed partial class PiApp : IDisposable
 			{
 				return Window.FindFirstDescendant(cf => cf.ByAutomationId("loading")) is not null;
 			}
-			catch (COMException)
+			catch (Exception error) when (error is COMException or TimeoutException)
 			{
 				return null;
 			}
+		}
+	}
+
+	/// <summary>
+	/// What the cover says (the window's state's debug string); none while it is down or UI Automation gave up on the
+	/// look.
+	/// </summary>
+	public string? CoverSays => Look("window-state", element => element.Name);
+
+	/// <summary>What the cover says to a person signed out (naming Pi); none in any other state.</summary>
+	public string? SignedOutSays => Look("signed-out", element => element.Name);
+
+	/// <summary>Presses Sign in on the cover (the window signed out), as <see cref="PressOnCover"/>.</summary>
+	public void SignIn() => PressOnCover("sign-in");
+
+	/// <summary>
+	/// Presses Reload on the cover (the fallback, or a page slow to say ready), as <see cref="PressOnCover"/>.
+	/// </summary>
+	public void Reload() => PressOnCover("reload");
+
+	/// <summary>
+	/// Presses the cover's button with the automation id <paramref name="id"/>, once it is there, through UI
+	/// Automation: once, never again (a press that timed out may have taken effect all the same; the caller waits for
+	/// what it brings).
+	/// </summary>
+	void PressOnCover(string id)
+	{
+		AutomationElement? button = null;
+		Until(() => $"{id} on the cover", () => (button = Look(id, element => element)) is not null);
+		try
+		{
+			button!.AsButton().Invoke();
+		}
+		catch (Exception error) when (error is COMException or TimeoutException or ElementNotAvailableException)
+		{
+			// Pressed or not, it is not pressed again: the caller's wait tells.
+		}
+	}
+
+	/// <summary>What the cover says happened (the fallback, a page slow to say ready); none otherwise.</summary>
+	public string? TroubleSays => Look("trouble", element => element.Name);
+
+	/// <summary>Whether the cover offers Reload, enabled (false also when UI Automation gave up on the look).</summary>
+	public bool OffersReload => Look("reload", element => element.IsEnabled);
+
+	/// <summary>Whether the cover offers Show anyway; none when UI Automation gave up on the look.</summary>
+	public bool? OffersShowAnyway
+	{
+		get
+		{
+			try
+			{
+				return Window.FindFirstDescendant(cf => cf.ByAutomationId("show-anyway")) is not null;
+			}
+			catch (Exception error) when (error is COMException or TimeoutException)
+			{
+				return null;
+			}
+		}
+	}
+
+	/// <summary>Whether Sign in on the cover has the keyboard.</summary>
+	public bool SignInHasKeyboard => HasKeyboard("sign-in");
+
+	/// <summary>Whether the cover's element with the automation id <paramref name="id"/> has the keyboard.</summary>
+	public bool HasKeyboard(string id) => Look(id, element => element.Properties.HasKeyboardFocus.ValueOrDefault);
+
+	/// <summary>
+	/// What <paramref name="read"/> reads of the window's element with the automation id <paramref name="id"/>, in one
+	/// look; the default when it is not there or UI Automation gave up on the look (the cover changed, a busy app).
+	/// </summary>
+	T? Look<T>(string id, Func<AutomationElement, T> read)
+	{
+		try
+		{
+			return Window.FindFirstDescendant(cf => cf.ByAutomationId(id)) is { } element ? read(element) : default;
+		}
+		catch (Exception error) when (error is COMException or TimeoutException or ElementNotAvailableException)
+		{
+			return default;
 		}
 	}
 
@@ -223,7 +304,7 @@ sealed partial class PiApp : IDisposable
 			{
 				return Window.FindFirstDescendant(cf => cf.ByAutomationId("loading")) is null && FindControl() is not null;
 			}
-			catch (COMException)
+			catch (Exception error) when (error is COMException or TimeoutException)
 			{
 				// UI Automation gives up on a busy app (a cold start in a VM without a GPU): ask again later.
 				return false;

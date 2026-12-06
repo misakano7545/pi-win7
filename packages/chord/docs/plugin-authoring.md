@@ -87,6 +87,23 @@ admit: (params, principal, self) => self.derive([role], ([r]) => allow({ granted
 The same for a writable: `items.set([...items.value, item])`, never `items.value.push(item); items.set(items.value)`.
 Nothing freezes values or checks this; a mutated value simply never arrives.
 
+Ids are values like any: give each kind of id a brand so TypeScript tells them apart, at no cost on the wire or in the
+store (`test/examples/101-branded-ids.ts`):
+
+```ts
+type WorkspaceId = Brand<string, "workspace">;
+const WorkspaceId = str<WorkspaceId>();                    // the same JSON, check and fingerprint as str()
+const newWorkspace = () => crypto.randomUUID() as WorkspaceId;   // the one place its values are made
+params: { workspace: WorkspaceId, note: NoteId }            // a swapped id in a get, a row or a query: a type error
+```
+
+Keys and conditions are checked by brand: `tx.get(rows, { notebook, note })` refuses the two swapped, and
+`eq(r.workspace, thing)` a thing's id where a workspace's belongs (a condition infers from its column alone; name a
+wider type to compare as it: `inArray<ThingId>(r.machine, things)`).
+
+The helpers take any subtype of `string` or `number`, so another library's ids fit as they are (Durable's
+`int<EntryId>()`); a literal union (`str<"on" | "off">()`) is your promise, not a check: `oneOf` checks it.
+
 ## Tables shown live
 
 A table has no watch. To show its rows live, the object owning it declares a live query with a limit:

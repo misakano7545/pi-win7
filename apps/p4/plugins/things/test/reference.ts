@@ -5,12 +5,12 @@
 // row (`archivedAt` not 0) is no row of the model's: an archived workspace is no workspace until restored (target §8).
 
 import { DatabaseSync } from "node:sqlite";
-import { type Contract, ticksOf } from "@earendil-works/p4/v1";
+import { type Contract, type PersonId, type SessionId, ticksOf } from "@earendil-works/p4/v1";
 
 /** A caller as the tests name them. */
 export type Caller =
-	| { readonly kind: "person"; readonly person: string }
-	| { readonly kind: "agent"; readonly session: string }
+	| { readonly kind: "person"; readonly person: PersonId }
+	| { readonly kind: "agent"; readonly session: SessionId }
 	| { readonly kind: "agents" };
 
 /**
@@ -94,7 +94,9 @@ export function kindTicksOf(
 	);
 }
 
-/** `ticks` of a thing of `kind` with every tick they give, directly or through another, by walking until none is new. */
+/**
+ * `ticks` of a thing of `kind` with every tick they give, directly or through another, by walking until none is new.
+ */
 function closed(kinds: KindTicks, kind: string, ticks: Iterable<string>): string[] {
 	const all = new Set(ticks);
 	let grown = true;
@@ -123,7 +125,7 @@ export type Everything = {
 		showsPeople: boolean;
 	}[];
 	readonly things: { thing: string; kind: string; name: string }[];
-	readonly links: { workspace: string; thing: string; of: string }[];
+	readonly links: { workspace: string; thing: string; kind: string }[];
 	readonly members: { workspace: string; party: string }[];
 	readonly switches: { workspace: string; item: string; person: boolean; shown: boolean }[];
 	readonly grants: {
@@ -158,10 +160,11 @@ function keyOf(party: Json): string {
 }
 
 /** Reads every live row of every table of the store in `path` (its tables' owner object `owner`). */
-export function readEverything(path: string, owner = "things.store"): Everything {
+export function readEverything(path: string, owner = "@earendil-works/p4-things.store"): Everything {
 	const db = new DatabaseSync(path, { readOnly: true });
-	const all = (table: string) => db.prepare(`SELECT * FROM "${owner}:things.${table}"`).all();
-	const live = (table: string) => db.prepare(`SELECT * FROM "${owner}:things.${table}" WHERE "archivedAt" = 0`).all();
+	const all = (table: string) => db.prepare(`SELECT * FROM "${owner}:@earendil-works/p4-things.${table}"`).all();
+	const live = (table: string) =>
+		db.prepare(`SELECT * FROM "${owner}:@earendil-works/p4-things.${table}" WHERE "archivedAt" = 0`).all();
 	const parsed = (value: unknown) => JSON.parse(String(value)) as Json;
 	const everything: Everything = {
 		workspaces: live("workspaces").map((r) => ({
@@ -177,7 +180,11 @@ export function readEverything(path: string, owner = "things.store"): Everything
 			kind: String(r.kind),
 			name: String(r.name),
 		})),
-		links: live("links").map((r) => ({ workspace: String(r.workspace), thing: String(r.thing), of: String(r.of) })),
+		links: live("links").map((r) => ({
+			workspace: String(r.workspace),
+			thing: String(r.thing),
+			kind: String(r.kind),
+		})),
 		members: live("workspace-members").map((r) => ({
 			workspace: String(r.workspace),
 			party: keyOf(parsed(r.party)),
@@ -276,7 +283,7 @@ export function ownFrom(
 ): Answer {
 	const way = wayTo(all, workspace);
 	if (way === undefined) return undefined;
-	const kind = "things.workspace";
+	const kind = "@earendil-works/p4-things.workspace";
 	const ticksOf = kinds.get(kind)?.ticks ?? new Map();
 	const ownVersion = kinds.get(kind)?.version ?? 1;
 	// A workspace's own answer: its line's name, and no interface.
@@ -474,14 +481,14 @@ function walk(all: Everything, kinds: KindTicks, workspace: string, thing: strin
 		const grantsHere = all.grants.filter((g) => g.workspace === here.id && g.thing === thing);
 		const link = all.links.find((l) => l.workspace === here.id && l.thing === thing);
 		if (link !== undefined) {
-			state.kind = link.of;
+			state.kind = link.kind;
 			state.depth = way.length - 1 - step;
 			state.ticks = new Map();
 			state.taken = new Map();
 			state.groupsTaken = new Map();
 			state.vetoed = [];
 			for (const grant of grantsHere.filter((g) => g.gives)) {
-				const forWhom = kinds.get(link.of)?.ticks.get(grant.tick);
+				const forWhom = kinds.get(link.kind)?.ticks.get(grant.tick);
 				if (forWhom !== "all" && forWhom !== (grant.agents ? "agents" : "people")) continue;
 				const had = state.ticks.get(grant.party) ?? [];
 				state.ticks.set(grant.party, had.includes(grant.tick) ? had : [...had, grant.tick]);
@@ -491,7 +498,7 @@ function walk(all: Everything, kinds: KindTicks, workspace: string, thing: strin
 		} else if (
 			state.kind !== undefined &&
 			kinds.get(state.kind)?.stacking === "nearest" &&
-			all.links.some((l) => l.workspace === here.id && l.of === state.kind)
+			all.links.some((l) => l.workspace === here.id && l.kind === state.kind)
 		) {
 			// Decision 75: another thing of a `nearest` kind linked here replaces this one here and below.
 			state.kind = undefined;

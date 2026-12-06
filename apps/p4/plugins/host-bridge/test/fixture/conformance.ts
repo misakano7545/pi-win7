@@ -215,6 +215,9 @@ export const PAGE_MESSAGES: readonly MessageCase[] = [
 		expect: "take",
 	},
 	{ name: "route without its entry", message: { kind: "route", version: 1, key: "/", title: "" }, expect: "report" },
+	{ name: "signed out", message: { kind: "signedOut", version: 1 }, expect: "take" },
+	{ name: "signed out with a field more", message: { kind: "signedOut", version: 1, why: "x" }, expect: "report" },
+	{ name: "signed out in another version", message: { kind: "signedOut", version: 2 }, expect: "ignore" },
 	{ name: "hello in another version", message: { kind: "hello", version: 2 }, expect: "foreign" },
 	{
 		name: "hello in another version, whatever it holds",
@@ -426,7 +429,7 @@ const giveAgain: WindowEffect = { kind: "giveAgain" };
 const sayHello: WindowEffect = { kind: "hello" };
 const load = (route: string): WindowEffect => ({ kind: "load", route });
 const COMMITTED: WindowEvent = { kind: "committed", document: true, settled: true };
-const COMMIT_EFFECTS: readonly WindowEffect[] = [sayHello, { kind: "checkSignedIn" }];
+const COMMIT_EFFECTS: readonly WindowEffect[] = [sayHello];
 
 /** From `connecting` to the kept sign-in found valid and the route loaded (`recovered` throughout as given). */
 function signIn(route: string, recovered = false): WindowTraceStep[] {
@@ -567,17 +570,6 @@ export const WINDOW_TRACES: readonly WindowTrace[] = [
 			at({ kind: "showAnyway" }, state("shown")),
 			// The notReady fallback cleared the retry: the next failure asks a fresh hello.
 			at({ kind: "scriptFailed" }, state("shown"), sayHello),
-		],
-	},
-	{
-		name: "a late signed-in check of a crashed document counts for nothing: the reload's page is shown",
-		apps: "both",
-		steps: [
-			...signIn("/"),
-			...show(),
-			at({ kind: "crashed" }, state("loading", true), giveAgain, { kind: "reload" }),
-			at({ kind: "signedInPage", signedIn: false }, state("loading", true)),
-			...show(true),
 		],
 	},
 	{
@@ -785,28 +777,207 @@ export const WINDOW_TRACES: readonly WindowTrace[] = [
 		],
 	},
 	{
-		name: "the page signed out: Sign in starts a sign-in with the kept route",
+		name: "a page with no sign-in says signedOut before its ready: the signed-out cover stays",
+		apps: "both",
+		steps: [
+			...signIn("/"),
+			at(COMMITTED, state("loading"), ...COMMIT_EFFECTS),
+			at({ kind: "signedOut" }, state("signedOut")),
+			at({ kind: "ready" }, state("signedOut")),
+			at({ kind: "signInStarted" }, state("connecting"), giveAgain, ask),
+		],
+	},
+	{
+		name: "a signedOut heard during a navigation away waits for its end: an end without a commit applies it",
+		apps: "both",
+		steps: [
+			...signIn("/"),
+			...show(),
+			at({ kind: "navigationStarted" }, state("shown")),
+			at({ kind: "signedOut" }, state("shown")),
+			at({ kind: "navigationEnded", settled: true }, state("signedOut")),
+		],
+	},
+	{
+		name: "a signedOut heard during a navigation away waits for its end: a commit drops it, the next page speaks for itself",
+		apps: "both",
+		steps: [
+			...signIn("/"),
+			...show(),
+			at({ kind: "navigationStarted" }, state("shown")),
+			at({ kind: "signedOut" }, state("shown")),
+			at(COMMITTED, state("loading"), ...COMMIT_EFFECTS),
+			at({ kind: "navigationEnded", settled: true }, state("loading")),
+			at({ kind: "ready" }, state("shown")),
+		],
+	},
+	{
+		name: "a kept signedOut goes with Show anyway; the end without a commit then applies it",
+		apps: "both",
+		steps: [
+			...signIn("/"),
+			...show(),
+			at({ kind: "crashed" }, state("loading", true), giveAgain, { kind: "reload" }),
+			at(COMMITTED, state("loading", true), ...COMMIT_EFFECTS),
+			at({ kind: "navigationStarted" }, state("loading", true)),
+			at({ kind: "signedOut" }, state("loading", true)),
+			at({ kind: "lost" }, { state: "fallback", recovered: true, reason: "unreachable" }, giveAgain),
+			at({ kind: "showAnyway" }, state("shown")),
+			at({ kind: "navigationEnded", settled: true }, state("signedOut")),
+		],
+	},
+	{
+		name: "under the fallback a commit drops a kept signedOut: the next end leaves the page to Show anyway",
+		apps: "both",
+		steps: [
+			...signIn("/"),
+			...show(),
+			at({ kind: "crashed" }, state("loading", true), giveAgain, { kind: "reload" }),
+			at(COMMITTED, state("loading", true), ...COMMIT_EFFECTS),
+			at({ kind: "navigationStarted" }, state("loading", true)),
+			at({ kind: "signedOut" }, state("loading", true)),
+			at({ kind: "lost" }, { state: "fallback", recovered: true, reason: "unreachable" }, giveAgain),
+			at(COMMITTED, { state: "fallback", recovered: true, reason: "unreachable" }),
+			at({ kind: "navigationEnded", settled: true }, { state: "fallback", recovered: true, reason: "unreachable" }),
+			at({ kind: "showAnyway" }, state("shown")),
+		],
+	},
+	{
+		name: "under the fallback an end without a commit applies a kept signedOut: Sign in, not Show anyway",
+		apps: "both",
+		steps: [
+			...signIn("/"),
+			...show(),
+			at({ kind: "crashed" }, state("loading", true), giveAgain, { kind: "reload" }),
+			at(COMMITTED, state("loading", true), ...COMMIT_EFFECTS),
+			at({ kind: "navigationStarted" }, state("loading", true)),
+			at({ kind: "signedOut" }, state("loading", true)),
+			at({ kind: "lost" }, { state: "fallback", recovered: true, reason: "unreachable" }, giveAgain),
+			at({ kind: "navigationEnded", settled: true }, state("signedOut", true)),
+		],
+	},
+	{
+		name: "a crash drops a kept signedOut: a failed reload is the Pi lost, not signed out",
+		apps: "both",
+		steps: [
+			...signIn("/"),
+			...show(),
+			at({ kind: "navigationStarted" }, state("shown")),
+			at({ kind: "signedOut" }, state("shown")),
+			at({ kind: "crashed" }, state("loading", true), giveAgain, { kind: "reload" }),
+			at({ kind: "navigationEnded", settled: true }, state("loading", true)),
+			at({ kind: "lost" }, { state: "fallback", recovered: true, reason: "unreachable" }, giveAgain),
+		],
+	},
+	{
+		name: "a sign-in drops a kept signedOut: its route's load ending without a commit leaves the window loading",
+		apps: "both",
+		steps: [
+			...signIn("/"),
+			...show(),
+			at({ kind: "navigationStarted" }, state("shown")),
+			at({ kind: "signedOut" }, state("shown")),
+			at({ kind: "signInStarted" }, state("connecting"), giveAgain, ask),
+			...signIn("/"),
+			at({ kind: "navigationEnded", settled: true }, state("loading")),
+		],
+	},
+	{
+		name: "a crash under the fallback takes a kept signedOut with its document: the end keeps the fallback",
+		apps: "both",
+		steps: [
+			...signIn("/"),
+			...show(),
+			at({ kind: "crashed" }, state("loading", true), giveAgain, { kind: "reload" }),
+			at(COMMITTED, state("loading", true), ...COMMIT_EFFECTS),
+			at({ kind: "navigationStarted" }, state("loading", true)),
+			at({ kind: "signedOut" }, state("loading", true)),
+			at({ kind: "lost" }, { state: "fallback", recovered: true, reason: "unreachable" }, giveAgain),
+			at({ kind: "crashed" }, { state: "fallback", recovered: true, reason: "unreachable" }),
+			at({ kind: "navigationEnded", settled: true }, { state: "fallback", recovered: true, reason: "unreachable" }),
+			at({ kind: "showAnyway" }, { state: "fallback", recovered: true, reason: "unreachable" }),
+		],
+	},
+	{
+		name: "a crash into the fallback takes a kept signedOut with its document",
+		apps: "both",
+		steps: [
+			...signIn("/"),
+			...show(),
+			at({ kind: "crashed" }, state("loading", true), giveAgain, { kind: "reload" }),
+			at(COMMITTED, state("loading", true), ...COMMIT_EFFECTS),
+			at({ kind: "navigationStarted" }, state("loading", true)),
+			at({ kind: "signedOut" }, state("loading", true)),
+			at({ kind: "crashed" }, { state: "fallback", recovered: true, reason: "crashed" }, giveAgain),
+			at({ kind: "navigationEnded", settled: true }, { state: "fallback", recovered: true, reason: "crashed" }),
+		],
+	},
+	{
+		name: "a sign-in that fails into the fallback keeps no signedOut of the page before",
+		apps: "both",
+		steps: [
+			...signIn("/"),
+			...show(),
+			at({ kind: "navigationStarted" }, state("shown")),
+			at({ kind: "signedOut" }, state("shown")),
+			at({ kind: "lost" }, state("waitingForPi", true), giveAgain, wait),
+			at({ kind: "waited" }, state("connecting", true), ask),
+			at({ kind: "connected" }, state("opening", true), { kind: "open" }),
+			at({ kind: "navigationEnded", settled: true }, { state: "fallback", recovered: true, reason: "unreachable" }),
+			at({ kind: "navigationEnded", settled: true }, { state: "fallback", recovered: true, reason: "unreachable" }),
+		],
+	},
+	{
+		name: "a late signedOut of a crashed document counts for nothing: the reload's page is shown",
+		apps: "both",
+		steps: [
+			...signIn("/"),
+			...show(),
+			at({ kind: "crashed" }, state("loading", true), giveAgain, { kind: "reload" }),
+			at({ kind: "signedOut" }, state("loading", true)),
+			...show(true),
+		],
+	},
+	{
+		name: "the page says it has no sign-in: the signed-out cover; Sign in starts a sign-in with the kept route",
 		apps: "both",
 		route: "/w/pi",
 		steps: [
 			...signIn("/w/pi"),
 			...show(),
-			at({ kind: "signedInPage", signedIn: false }, state("signedOut")),
+			at({ kind: "signedOut" }, state("signedOut")),
 			at({ kind: "crashed" }, state("signedOut")),
 			at({ kind: "signInStarted" }, state("connecting"), giveAgain, ask),
 			...signIn("/w/pi"),
 		],
 	},
 	{
-		name: "WebView2's browser process gone under the fallback: a new, empty web view, so no Show anyway",
+		name: "WebView2's browser process gone while measuring: the load once measured makes the new web view, and owes no hello",
+		apps: "windows",
+		steps: [
+			...signIn("/").slice(0, 3),
+			at({ kind: "checked", result: "valid", measured: false }, state("measuring")),
+			// A document of the dead web view committed meanwhile: the hello it was owed goes with it.
+			at(COMMITTED, state("measuring")),
+			at({ kind: "browserGone" }, state("measuring")),
+			at({ kind: "browserGone" }, state("measuring")),
+			at({ kind: "measured" }, state("loading"), { kind: "recreate" }, load("/")),
+			...show(),
+		],
+	},
+	{
+		name: "WebView2's browser process gone under the fallback: no Show anyway, and no new web view until the person's Reload",
 		apps: "windows",
 		steps: [
 			...signIn("/"),
 			at(COMMITTED, state("loading"), ...COMMIT_EFFECTS),
 			at({ kind: "scriptFailed" }, state("loading"), sayHello),
 			at({ kind: "scriptFailed" }, { state: "fallback", recovered: false, reason: "notReady" }),
-			at({ kind: "browserGone" }, { state: "fallback", recovered: false, reason: "notReady" }, { kind: "recreate" }),
+			at({ kind: "browserGone" }, { state: "fallback", recovered: false, reason: "notReady" }),
 			at({ kind: "showAnyway" }, { state: "fallback", recovered: false, reason: "notReady" }),
+			// A browser that ends at each start: nothing is made again until the person asks.
+			at({ kind: "browserGone" }, { state: "fallback", recovered: false, reason: "notReady" }),
+			at({ kind: "signInStarted" }, state("connecting"), giveAgain, { kind: "recreate" }, ask),
 		],
 	},
 	{
@@ -826,7 +997,7 @@ export const WINDOW_TRACES: readonly WindowTrace[] = [
 		],
 	},
 	{
-		name: "WebView2's browser process gone twice before a page is shown: the fallback, over a new web view",
+		name: "WebView2's browser process gone twice before a page is shown: the fallback; the person's Reload makes the new web view",
 		apps: "windows",
 		steps: [
 			...signIn("/"),
@@ -838,9 +1009,9 @@ export const WINDOW_TRACES: readonly WindowTrace[] = [
 				{ kind: "recreate" },
 				load("/w/pi"),
 			),
-			at({ kind: "browserGone" }, { state: "fallback", recovered: true, reason: "crashed" }, giveAgain, {
-				kind: "recreate",
-			}),
+			at({ kind: "browserGone" }, { state: "fallback", recovered: true, reason: "crashed" }, giveAgain),
+			at({ kind: "signInStarted", route: "/w/pi" }, state("connecting"), giveAgain, { kind: "recreate" }, ask),
+			...signIn("/w/pi"),
 		],
 	},
 ];

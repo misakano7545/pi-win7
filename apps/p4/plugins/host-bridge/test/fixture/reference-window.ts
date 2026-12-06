@@ -35,7 +35,8 @@ export type WindowEvent =
 	// The app's `hello` script ran without error. Not `said`: that comes at the send, before the script ran, since a
 	// page's `ready` may arrive before the script's completion and is compared with the number said.
 	| { readonly kind: "delivered" }
-	| { readonly kind: "signedInPage"; readonly signedIn: boolean }
+	// The page says it has no sign-in (the bridge's `signedOut`, capability `signIn`).
+	| { readonly kind: "signedOut" }
 	| { readonly kind: "signInStarted"; readonly route?: string }
 	| { readonly kind: "crashed" }
 	| { readonly kind: "browserGone"; readonly route?: string }
@@ -47,17 +48,7 @@ export type WindowEvent =
 /** What the window asks its app to do. `load` loads the Pi's origin with `route`. */
 export type WindowEffect =
 	| {
-			readonly kind:
-				| "ask"
-				| "wait"
-				| "open"
-				| "check"
-				| "redeem"
-				| "reload"
-				| "recreate"
-				| "hello"
-				| "giveAgain"
-				| "checkSignedIn";
+			readonly kind: "ask" | "wait" | "open" | "check" | "redeem" | "reload" | "recreate" | "hello" | "giveAgain";
 	  }
 	| { readonly kind: "load"; readonly route: string };
 
@@ -85,7 +76,18 @@ export class ReferenceWindow {
 	/** A failed script's fresh `hello` (D1): none owed, owed until no navigation is under way, or asked. */
 	#retry: "clear" | "owed" | "asking" = "clear";
 	#slow = false;
+	/**
+	 * A `signedOut` heard while a navigation was under way, kept until it ends (as a `ready` meanwhile is): a commit
+	 * drops it (the next document speaks for itself), an end without one applies it.
+	 */
+	#signedOutMeanwhile = false;
 	#reason: FallbackReason | undefined;
+	/**
+	 * WebView2's browser process ended and no new web view was made yet (Windows): one is made when the window needs
+	 * one (its Sign in or Reload, its load after `measured`), never eagerly, so a browser that ends at each start
+	 * waits for the person instead of looping.
+	 */
+	#webViewGone = false;
 
 	constructor(route?: string) {
 		this.#route = known(route);
@@ -158,7 +160,7 @@ export class ReferenceWindow {
 				return this.#fallback("signInRefused", false, []);
 			case "browserGone":
 				this.#learn(event.route);
-				if (this.#recovered) return this.#fallback("crashed", false, [{ kind: "recreate" }]);
+				if (this.#recovered) return this.#gone(this.#fallback("crashed", false, []));
 				this.#recovered = true;
 				this.#to("connecting");
 				return [{ kind: "recreate" }, { kind: "ask" }];
@@ -172,15 +174,17 @@ export class ReferenceWindow {
 		switch (event.kind) {
 			case "measured": {
 				const owed = this.#helloOwed;
-				const effects = this.#load();
+				const effects = [...this.#needWebView(), ...this.#load()];
 				return owed ? [...effects, { kind: "hello" }] : effects;
 			}
 			case "committed":
 				if (event.document) this.#helloOwed = true;
 				return [];
 			case "browserGone":
-				// Nothing is loaded yet: the load after `measured` goes into the new web view.
-				return [{ kind: "recreate" }];
+				// Nothing is loaded yet: the load after `measured` makes the new web view. A `hello` owed to the dead web
+				// view's document goes with it.
+				this.#helloOwed = false;
+				return this.#gone([]);
 			case "signInStarted":
 				return this.#signIn(event.route);
 			default:
@@ -191,11 +195,18 @@ export class ReferenceWindow {
 	#page(event: WindowEvent): WindowEffect[] {
 		switch (event.kind) {
 			case "committed":
+				this.#signedOutMeanwhile = false;
 				this.#follow(event);
 				this.#to("loading");
-				return event.document ? [{ kind: "hello" }, { kind: "checkSignedIn" }] : [{ kind: "hello" }];
+				return [{ kind: "hello" }];
+			case "navigationEnded": {
+				const effects = this.#follow(event);
+				if (!event.settled || !this.#signedOutMeanwhile) return effects;
+				this.#signedOutMeanwhile = false;
+				this.#to("signedOut");
+				return effects;
+			}
 			case "navigationStarted":
-			case "navigationEnded":
 			case "delivered":
 				return this.#follow(event);
 			case "ready":
@@ -203,9 +214,12 @@ export class ReferenceWindow {
 				this.#to("shown");
 				this.#recovered = false;
 				return [];
-			case "signedInPage":
-				// Only about a document of the Pi that is there: a crashed or replaced one's late answer counts for nothing.
-				if (!event.signedIn && (this.#state === "shown" || this.#document)) this.#to("signedOut");
+			case "signedOut":
+				// From a document of Pi that is there: one a crash or a reload replaced counts for nothing, and the new
+				// document's commit asks it again. During a navigation away it waits for its end.
+				if (this.#state !== "shown" && !this.#document) return [];
+				if (this.#navigating) this.#signedOutMeanwhile = true;
+				else this.#to("signedOut");
 				return [];
 			case "scriptFailed":
 				return this.#scriptFailed();
@@ -216,7 +230,7 @@ export class ReferenceWindow {
 				return [{ kind: "giveAgain" }, { kind: "reload" }];
 			case "browserGone":
 				this.#learn(event.route);
-				if (this.#recovered) return this.#fallback("crashed", false, [{ kind: "giveAgain" }, { kind: "recreate" }]);
+				if (this.#recovered) return this.#gone(this.#fallback("crashed", false, [{ kind: "giveAgain" }]));
 				this.#recovered = true;
 				this.#loading();
 				return [{ kind: "giveAgain" }, { kind: "recreate" }, { kind: "load", route: this.#route ?? "/" }];
@@ -249,11 +263,23 @@ export class ReferenceWindow {
 				return [];
 			case "crashed":
 				// The document is gone: Show anyway would show nothing.
-				if (this.#state === "fallback") this.#document = false;
+				if (this.#state === "fallback") this.#documentLost();
 				return [];
-			case "navigationStarted":
-			case "navigationEnded":
 			case "committed":
+				if (this.#state !== "fallback") return [];
+				this.#signedOutMeanwhile = false;
+				return this.#follow(event);
+			case "navigationEnded": {
+				if (this.#state !== "fallback") return [];
+				const effects = this.#follow(event);
+				// A signedOut kept from before: that document is there and has no sign-in, so Sign in is the offer.
+				if (event.settled && this.#signedOutMeanwhile) {
+					this.#signedOutMeanwhile = false;
+					this.#to("signedOut");
+				}
+				return effects;
+			}
+			case "navigationStarted":
 			case "delivered":
 				// Under the fallback the page goes on: its navigation, retry and document follow it as in `loading`, for
 				// Show anyway (a commit sets what it would show: Pi's page, or `about:blank`, an error page).
@@ -261,10 +287,10 @@ export class ReferenceWindow {
 			case "scriptFailed":
 				return this.#state === "fallback" ? this.#scriptFailed() : [];
 			case "browserGone":
-				// The person's Reload or Sign in needs a web view to sign in with; the new one holds no document.
+				// The person's Reload or Sign in makes the new web view; until then there is no document to show.
 				this.#learn(event.route);
-				if (this.#state === "fallback") this.#document = false;
-				return [{ kind: "recreate" }];
+				if (this.#state === "fallback") this.#documentLost();
+				return this.#gone([]);
 			default:
 				return [];
 		}
@@ -348,8 +374,22 @@ export class ReferenceWindow {
 	#signIn(route: string | undefined): WindowEffect[] {
 		this.#learn(route);
 		this.#recovered = false;
+		this.#signedOutMeanwhile = false;
 		this.#to("connecting");
-		return [{ kind: "giveAgain" }, { kind: "ask" }];
+		return [{ kind: "giveAgain" }, ...this.#needWebView(), { kind: "ask" }];
+	}
+
+	/** The web view is gone (`#webViewGone`): `effects` stand, and the next need makes a new one. */
+	#gone(effects: WindowEffect[]): WindowEffect[] {
+		this.#webViewGone = true;
+		return effects;
+	}
+
+	/** A new web view when the last one's browser ended (Windows), before the window uses one again. */
+	#needWebView(): WindowEffect[] {
+		if (!this.#webViewGone) return [];
+		this.#webViewGone = false;
+		return [{ kind: "recreate" }];
 	}
 
 	#fallback(reason: FallbackReason, document: boolean, effects: WindowEffect[]): WindowEffect[] {
@@ -361,7 +401,15 @@ export class ReferenceWindow {
 		this.#to("fallback");
 		this.#reason = reason;
 		this.#document = document;
+		// A fallback without a document keeps no signedOut: it belonged to a document that is gone.
+		if (!document) this.#signedOutMeanwhile = false;
 		return effects;
+	}
+
+	/** The fallback's document is gone: no Show anyway, and a `signedOut` kept for it goes with it. */
+	#documentLost(): void {
+		this.#document = false;
+		this.#signedOutMeanwhile = false;
 	}
 
 	#loading(): void {
@@ -369,6 +417,8 @@ export class ReferenceWindow {
 		this.#document = false;
 		this.#navigating = true;
 		this.#retry = "clear";
+		// A load of its own (a crash's reload, a new web view's, a sign-in's): the document that said it is gone.
+		this.#signedOutMeanwhile = false;
 	}
 
 	#learn(route: string | undefined): void {

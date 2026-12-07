@@ -138,6 +138,10 @@ list, call `useComponent(Token)` once, before any early return, and pass the imp
 
 - Controls are Elanor's (`Button`, `IconButton`, `TextArea`, `Field`, `SideNavigation`, `Modal`, `Drawer`,
   `EmptyState`, `Menu`), never hand-rolled.
+- A control of several parts (`ModelPicker`: the model and its thinking level) is captioned with Elanor's
+  `Fieldset.Root` and `Fieldset.Legend`, never put in a `Field.Root`: a field lends its one control its id and label,
+  so both parts would be one "Model" (`plugins/coding/project-make.tsx:94-97`). In a form it takes the field look, in
+  a toolbar `variant="ghost"`.
 - Styles: a CSS module beside the component, Elanor's tokens only (`var(--semantic-color-text-secondary)`,
   `var(--semantic-dimension-space-gap-small)`, `--semantic-font-family-ui`/`-prose`), never a fixed colour or size.
   Safe areas with a fallback: `var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))`.
@@ -160,6 +164,22 @@ list, call `useComponent(Token)` once, before any early return, and pass the imp
 - **The viewport picks the form**: `useNarrowViewport()`, below 48rem, a media query known before the first render.
   Never measure a container for it: a narrow desktop pane shows the desktop form, and a look that follows the pane
   uses `@container` (each pane's body is a query container).
+- **The main area scrolls, never the document** (`plugins/chrome/frame.module.css`): a view sits in a scroller from the
+  bar's end to the window's, so its sticky elements stick at the main area's top inset (one padding below the bar) and
+  what it positions absolutely scrolls with it. The view's root is a flex item of the main area, a column of the
+  window's height below the bar: `flex: 1; min-block-size: 0` fills it (`plugins/coding/coding.module.css`'s `.app`);
+  never compute a height from the window's (`100dvh` less a bar's guess misses an app's titlebar area). Read a
+  scroller's own position, never `scrollY` or the window's `scroll` event. The chrome keeps the main area's position per
+  history entry, also over a reload (`plugins/chrome/entry-scroll.ts`), and gives it the focus when the page arrives
+  with nothing focused, so the keyboard's scrolling keys scroll it (a screen reader announces the main landmark then); a
+  view that focuses a control of its own keeps that focus. A view that scrolls the main area itself (`scrollIntoView`)
+  ends the chrome's restore of it, and so does content that has not grown for 500 ms (`plugins/chrome/restore.ts`): a
+  view whose content arrives later than that after its last growth lands short of the position on Back. A whole-page
+  view (`area: "page"`) gets the window from the titlebar area's top and no scroller: a view that needs to scroll makes
+  its own pane, clear of the titlebar area and the corner button. The trade-off on iOS Safari, where both follow the
+  document's scrolling: on every page whose document scrolled before (all but a session's transcript, which scrolls in
+  its own scroller), the browser's toolbar no longer shrinks as the page scrolls, and a tap on the status bar no longer
+  scrolls to the top.
 - Sheets draw in `SheetFrame { title: string, onClose, children }` (modal from 48rem, drawer below); every
   dismissal calls `onClose`, which is your `sheet.close()`, and its close button is `[data-sheet-close]`
   (`plugins/things/sheet-frame.tsx`). Phone touch targets: at least
@@ -206,9 +226,9 @@ const sheet = useSheet();
 - Code holding the full path links to `targetPath(path, target, face?, piece?)` or `homePath(piece, app?)`: one push,
   no lookup; its `href` from `useLinkHref()` (see "Back and history").
 - **Ids in the address** ([target-api.md](target-api.md) §2, "Names"): view and app ids are full names
-  (`@earendil-works/p4-transcript.session`), as they are in a query value (`?view=`, `?app=`) and with `/` written `:`
-  inside a path segment (a piece, a tab key: `~v.@earendil-works:p4-transcript.session`), through `pathName(id)` and
-  `idOfPath(segment, ViewId)` (`/v1`, re-exported by `/v1/web`); never written by hand.
+  (`p4.transcript.session`), as they are, in a query value (`?view=`, `?app=`) and inside a path segment (a piece, a
+  tab key: `~v.p4.transcript.session`): no name holds `/` or `~`. A segment read back is checked against its brand's
+  schema (`checkValue(ViewId, segment)`) before it is taken as one.
 - **A view never writes the address.** Its host hands it its piece (after `-`) as `route: ViewRoute<R>`, parsed by
   the `RouteShape<R>` it registers; `go` pushes, `replace` replaces. A view hosting others passes `route.inner` on.
 
@@ -258,22 +278,23 @@ navigate(`/w/${session}`); // wrong: "Not available"
 useViewHost().openTarget({ kind: "workspace", workspace: session }); // right
 ```
 
-**An id packed into a piece:** an id or a name may hold `/` and `.` (Chord's name characters;
-never `~`). An id goes in its own segment through `pathName(id)` / `idOfPath(segment, schema)`; when it must share a
-segment, the separator is one no id holds (`~`, as Super Admin's tab keys), never a character an id may hold.
+**An id packed into a piece:** a view id or a plugin's name holds `.` (`p4.notes.notes`, `acme.polls.results`), so a
+`.` never separates ids. An id goes in its own segment as it is, read back against its brand's schema; when it must
+share a segment, the separator is `~`, which no name or id holds (as Super Admin's tab keys).
 
 ```tsx
-// wrong: a "/" in an id splits the segment, and every package name holds "."
+// wrong: every view id holds ".", so the split cuts it
 format: ({ thing, view }) => [`${thing}.${view}`],
 parse: ([segment, ...inner]) => { const [thing, view] = segment.split("."); /* … */ },
-// right: each id in its own segment, through pathName / idOfPath (/v1), checked against each brand's schema
-format: ({ thing, view }) => [pathName(thing), pathName(view)],
+// right: each id in its own segment, checked against each brand's schema
+format: ({ thing, view }) => [thing, view],
 parse: ([thing, view, ...inner]) => {
-	const [id, viewId] = [idOfPath(thing, ThingId), idOfPath(view, ViewId)];
-	return id === undefined || viewId === undefined ? undefined : { value: { thing: id, view: viewId }, inner };
+	if (thing === undefined || view === undefined) return undefined;
+	if (checkValue(ThingId, thing) !== undefined || checkValue(ViewId, view) !== undefined) return undefined;
+	return { value: { thing: thing as ThingId, view: view as ViewId }, inner };
 },
 // right, one segment: joined with "~", which no id holds
-format: ({ thing, view }) => [`${pathName(thing)}~v.${pathName(view)}`],
+format: ({ thing, view }) => [`${thing}~v.${view}`],
 ```
 
 **A form chosen by measuring.**
@@ -329,6 +350,7 @@ const mine = useLive(useHeld(MySignIns, {}, LIST)); // right
 | An app's frame holding its chrome; a sheet closed on widening | `plugins/coding/app-frame.tsx:21-94`, `plugins/coding/rail-tree.tsx:48-139` |
 | A list sorted once per change, the mark taken once per list | `plugins/coding/rail-level.tsx:26-85` |
 | A mark written once the marks are held | `plugins/transcript/session-view.tsx:61-87` |
+| A dropdown on Elanor's parts with a check on the chosen item (not its radio `ItemIndicator`); one list as a popover on a desktop and an inline list in a sheet on a phone; the focus handed back after it. The parts are the providers plugin's own: use the `ModelPicker` token, don't copy them (a second user moves them to one exported place) | `plugins/providers/dropdown.tsx`, `plugins/providers/searchable-dropdown.tsx`, `plugins/providers/model-picker.tsx:163-316`, `plugins/providers/return-focus.ts` |
 | Browser tests: real visibility (a hit test); a sheet's exact moves | `plugins/chrome/test/breadcrumb.test.ts:74-101`, `plugins/chrome/test/history-moves.test.ts:81-118` |
 
 ## Don't copy
@@ -339,7 +361,6 @@ const mine = useLive(useHeld(MySignIns, {}, LIST)); // right
 | A second copy of `useDialog` in the repo | `plugins/admin/admin-actions.tsx:492-503` | A helper two built-ins need belongs in one exported place |
 | A raw `href` on a Pi-route link | `plugins/chrome/plugins-chip.tsx:69`, `plugins/coding/rail-row.tsx:25-31` | Skips `useLinkHref()`: under a framing host, Copy Link goes to the bare path. Copy `plugins/chrome/workspace-switcher.tsx:130-146` |
 | A placeholder contract to keep the hook order | `plugins/things/page-view.ts:159-167` | Split the component, or pass `undefined` params with the real contract |
-| A hard-coded bar height | `plugins/admin/admin.module.css:8` | Compute from tokens, as `plugins/coding/coding.module.css:8-13` does |
 
 ## Where to read next
 

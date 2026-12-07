@@ -6,8 +6,8 @@
 // kind whose part gives a faux provider), and the test's facets. `reload` renews a plugin's facet object (its objects
 // restart, as after an edit); `stop` closes the worker and keeps its file, which a next world opens (`at`): a worker
 // restart.
-// Built-in plugins' tests run their parts in the real harness with it until ERNDL-1331 brings `testHarness` to
-// `/v1/testing`.
+// Built-in plugins' tests use it (the harness's, the sessions', the environments' and the tools' plugins: stand-in held
+// things and settings the test sets); a plugin's part with an agent is tested with `testHarness` (`/v1/testing`).
 
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -54,7 +54,7 @@ import {
 	WorkerRuntime,
 } from "@earendil-works/p4/v1/worker";
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
-import { workerEnding } from "../../../src/worker.ts";
+import { workerRuntime } from "../../../src/worker.ts";
 import thingsWorker from "../../things/worker.ts";
 import harnessWorker from "../worker.ts";
 
@@ -67,7 +67,7 @@ export const SESSION = ids.session("s1");
 export const SENDER = { kind: "person", person: ids.person("p1"), name: "Ann" } as const satisfies InputAuthor;
 
 /** The harness plugin as a worker loads it. */
-export const HARNESS: PluginFacet<P4Principal> = { name: "@earendil-works/p4-harness", facet: harnessWorker };
+export const HARNESS: PluginFacet<P4Principal> = { name: "p4.harness", facet: harnessWorker };
 
 /** The fixture model-provider kind: its part gives the faux provider for the held thing `provider-1`. */
 export const ModelProviderKind = testNames.thing("model-provider", { version: 1, ticks: {}, input: obj({}) });
@@ -164,8 +164,7 @@ export async function harnessWorld(context: Context, options: WorldOptions = {})
 		closes++;
 		options.onClose?.();
 	};
-	const ending = workerEnding(id, close);
-	const runtime: WorkerRuntime = {
+	const runtime = workerRuntime({
 		session: id,
 		host,
 		store,
@@ -174,12 +173,7 @@ export async function harnessWorld(context: Context, options: WorldOptions = {})
 		images: await createNodePiImages({ worker: false }),
 		codemode: { worker: undefined },
 		close,
-		end: ending.end,
-		atEnd: ending.atEnd,
-		get ending() {
-			return ending.ending;
-		},
-	};
+	});
 	const writables: { holding?: Writable<Holding | undefined>; settings?: Writable<SessionSettings | undefined> } = {};
 	const base = defineFacet((h) => {
 		h.serve(WorkerRuntime, { compose: () => runtime });
@@ -203,7 +197,7 @@ export async function harnessWorld(context: Context, options: WorldOptions = {})
 	});
 	let facets: readonly PluginFacet<P4Principal>[] = [
 		{ name: "p4.worker", facet: base },
-		{ name: "@earendil-works/p4-things", facet: thingsWorker },
+		{ name: "p4.things", facet: thingsWorker },
 		HARNESS,
 		{ name: "test.session", facet: session },
 		...(options.facets ?? []),

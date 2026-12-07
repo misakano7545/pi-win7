@@ -1,10 +1,13 @@
 // The model picker's page for its browser tests (test code): a global app with pickers in each state, on fixed rows:
-// one to choose with (its choice shown beside it), one read-only, one loading, one with no models, one whose value is
-// not offered, one with a value and no models at all, one whose only provider offers no model. It is the only global
-// app the tests load (they leave Super Admin out), so home draws it. With `localStorage`'s `providers-picker.hooks` set
-// (`{ workspace, session }`) it shows instead what the hooks answer: `useNewSessionModels` of the workspace from two
-// components, and `useSessionModels` of the session.
+// one to choose with, captioned as a form captions it (its choice and how many changes it reported shown beside it),
+// one read-only, one read-only with no choice, one loading, one with no models, one whose value is not offered, one
+// with a value and no models at all, one whose only provider offers no model, one in the ghost look whose lists give
+// the focus back to a text field (`returnFocus`), and a sheet with a make form holding a picker (a submit is an error).
+// It is the only global app the tests load (they leave Super Admin out), so home draws it. With `localStorage`'s
+// `providers-picker.hooks` set (`{ workspace, session }`) it shows instead what the hooks answer: `useNewSessionModels`
+// of the workspace from two components, and `useSessionModels` of the session.
 
+import { Button, Fieldset } from "@earendil-works/elanor-react";
 import {
 	defineFacet,
 	type ModelChoice,
@@ -14,8 +17,16 @@ import {
 	Translations,
 	type WorkspaceId,
 } from "@earendil-works/p4/v1";
-import { appView, FolderIcon, ModelPicker, useNewSessionModels, useSessionModels } from "@earendil-works/p4/v1/web";
-import { useState } from "react";
+import {
+	appView,
+	FolderIcon,
+	ModelPicker,
+	SheetFrame,
+	useNewSessionModels,
+	useSessionModels,
+	useSheet,
+} from "@earendil-works/p4/v1/web";
+import { useRef, useState } from "react";
 import { providersPickerPlugin } from "./plugin.ts";
 
 const messages = providersPickerPlugin.messages({ en: { home: "Picker" } });
@@ -99,17 +110,52 @@ function SessionRows({ session }: { readonly session: SessionId | undefined }) {
 /** The pickers in each state. */
 function Choosing() {
 	const [value, setValue] = useState<ModelChoice | null>(null);
+	const [changes, setChanges] = useState(0);
+	const [focused, setFocused] = useState<ModelChoice | null>(null);
+	const text = useRef<HTMLInputElement>(null);
+	const sheet = useSheet();
+	const change = (choice: ModelChoice) => {
+		setValue(choice);
+		setChanges((count) => count + 1);
+	};
 	return (
 		<div>
+			<Button data-open-form="" onClick={() => sheet.open("make")}>
+				Make
+			</Button>
+			{sheet.isOpen("make") ? (
+				<SheetFrame onClose={sheet.close} title="New session">
+					<form
+						data-make-form=""
+						onSubmit={(event) => {
+							event.preventDefault();
+							throw new Error("the make form was submitted");
+						}}
+					>
+						<Fieldset.Root>
+							<Fieldset.Legend>Model</Fieldset.Legend>
+							<ModelPicker models={ROWS} onChange={change} value={value} />
+						</Fieldset.Root>
+						<Button type="submit">Make</Button>
+					</form>
+				</SheetFrame>
+			) : null}
 			<div data-picker="main">
-				<ModelPicker models={ROWS} onChange={setValue} value={value} />
+				<Fieldset.Root>
+					<Fieldset.Legend>Model</Fieldset.Legend>
+					<ModelPicker models={ROWS} onChange={change} value={value} />
+				</Fieldset.Root>
 				<output data-choice="">{value === null ? "" : `${value.provider}/${value.model}/${value.thinking}`}</output>
+				<output data-changes="">{changes}</output>
 			</div>
 			<div data-picker="read">
 				<ModelPicker
 					models={ROWS}
 					value={{ provider: providerId("a"), model: modelId("sonnet"), thinking: "high" }}
 				/>
+			</div>
+			<div data-picker="read-none">
+				<ModelPicker models={ROWS} value={null} />
 			</div>
 			<div data-picker="loading">
 				<ModelPicker models={undefined} onChange={setValue} value={null} />
@@ -122,6 +168,16 @@ function Choosing() {
 			</div>
 			<div data-picker="empty-account">
 				<ModelPicker models={[{ ...ROWS[0]!, models: [] }]} onChange={setValue} value={null} />
+			</div>
+			<div data-picker="focus">
+				<input aria-label="text" data-text="" ref={text} />
+				<ModelPicker
+					models={ROWS}
+					onChange={setFocused}
+					returnFocus={() => text.current?.focus()}
+					value={focused}
+					variant="ghost"
+				/>
 			</div>
 			<div data-picker="gone-none">
 				<ModelPicker

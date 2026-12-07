@@ -26,7 +26,6 @@ import { openNodeSqliteDatabase } from "@earendil-works/chord/sqlite/node";
 import { type P4Principal, Server, Session } from "@earendil-works/p4/v1";
 import type { ServerRuntime } from "@earendil-works/p4/v1/server";
 import { ids } from "@earendil-works/p4/v1/testing";
-import type { WorkerRuntime } from "@earendil-works/p4/v1/worker";
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import { InMemoryTelemetryContext } from "@earendil-works/pi-telemetry";
 import controlServer from "../plugins/control/server.ts";
@@ -39,7 +38,7 @@ import { CurrentWorkers } from "../src/current-workers.ts";
 import { idlePluginsView } from "../src/idle-plugins-view.ts";
 import { PluginFailures } from "../src/plugin-failures.ts";
 import { admitRoute, serverCoreFacet, usedRunner } from "../src/server.ts";
-import { workerCoreFacet, workerEnding } from "../src/worker.ts";
+import { workerCoreFacet, workerRuntime } from "../src/worker.ts";
 import agentsProbeServer from "./plugins/agents-probe/server.ts";
 import probeServer from "./plugins/probe/server.ts";
 import probeWorker from "./plugins/probe/worker.ts";
@@ -52,8 +51,8 @@ type Plugin = { readonly name: string; readonly facet: Facet<P4Principal> };
 
 /** The server's plugins, by name: the base's own and the probe. */
 const SERVER_PLUGINS: readonly Plugin[] = [
-	{ name: "@earendil-works/p4-control", facet: controlServer },
-	{ name: "@earendil-works/p4-runner", facet: runnerServer },
+	{ name: "p4.control", facet: controlServer },
+	{ name: "p4.runner", facet: runnerServer },
 	{ name: "p4-test-probe", facet: probeServer },
 ];
 
@@ -67,14 +66,14 @@ export type Agents = "probe" | "sessions";
 const AGENTS: Readonly<Record<Agents, readonly Plugin[]>> = {
 	probe: [{ name: "p4-test-agents-probe", facet: agentsProbeServer }],
 	sessions: [
-		{ name: "@earendil-works/p4-things", facet: thingsServer },
-		{ name: "@earendil-works/p4-sessions", facet: sessionsServer },
+		{ name: "p4.things", facet: thingsServer },
+		{ name: "p4.sessions", facet: sessionsServer },
 	],
 };
 
 /** A worker's plugins, by name. */
 const WORKER_PLUGINS: readonly Plugin[] = [
-	{ name: "@earendil-works/p4-runner", facet: runnerWorker },
+	{ name: "p4.runner", facet: runnerWorker },
 	{ name: "p4-test-probe", facet: probeWorker },
 ];
 
@@ -142,8 +141,7 @@ export async function topology(context: Context, idleMs = 60_000, agents: Agents
 			onError: (error) => errors.push(error),
 		});
 		const images = await createNodePiImages({ worker: false });
-		const ending = workerEnding(session, () => void closed.push(session));
-		const runtime: WorkerRuntime = {
+		const runtime = workerRuntime({
 			session,
 			host,
 			store: workerStore,
@@ -152,12 +150,7 @@ export async function topology(context: Context, idleMs = 60_000, agents: Agents
 			images,
 			codemode: { worker: undefined },
 			close: () => void closed.push(session),
-			end: ending.end,
-			atEnd: ending.atEnd,
-			get ending() {
-				return ending.ending;
-			},
-		};
+		});
 		const facets = [{ name: "p4.worker", facet: workerCoreFacet(runtime) }, ...WORKER_PLUGINS];
 		workers.set(session, { host, store: workerStore, facets });
 		const [up, down] = memoryLinkPair();

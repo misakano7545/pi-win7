@@ -138,7 +138,7 @@ import {
 import { WORKSPACE_ITEM, type WorkspaceKindInfo } from "./workspace.ts";
 import { World } from "./world.ts";
 
-/** The key of the install's default app's one row (`@earendil-works/p4-things.home`). */
+/** The key of the install's default app's one row (`p4.things.home`). */
 const HOME = "home";
 
 /** Server code asking, as the rules name it (a report asked with no caller). */

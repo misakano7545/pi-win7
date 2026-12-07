@@ -97,6 +97,7 @@ describe("the entry points", () => {
 			"INPUT_ENTRY",
 			"ImageRef",
 			"InputAuthor",
+			"InstructionsKind",
 			"ItemKey",
 			"KindName",
 			"KindView",
@@ -154,6 +155,7 @@ describe("the entry points", () => {
 			"Plain",
 			"PluginMarks",
 			"PluginName",
+			"PluginPath",
 			"PluginRow",
 			"ProblemRow",
 			"ProviderRows",
@@ -217,14 +219,12 @@ describe("the entry points", () => {
 			"evolveInterface",
 			"failingPlugins",
 			"idOf",
-			"idOfPath",
 			"inputAuthor",
 			"inputDraft",
 			"makeTick",
 			"marked",
 			"mayMake",
 			"partyKey",
-			"pathName",
 			"plugin",
 			"pluginState",
 			"reportError",
@@ -269,6 +269,7 @@ describe("the entry points", () => {
 			"SignInFlow",
 			"SignInProviders",
 			"SignIns",
+			"SignedOutPageScripts",
 			"ThingSecrets",
 			"Things",
 			"WorkerRunnerWraps",
@@ -442,7 +443,6 @@ describe("the entry points", () => {
 				"groupsOf",
 				"headingOf",
 				"homePath",
-				"idOfPath",
 				"interfaceHeading",
 				"interfaceViews",
 				"keepPanes",
@@ -458,7 +458,6 @@ describe("the entry points", () => {
 				"paneTree",
 				"panesOf",
 				"parsePaneTree",
-				"pathName",
 				"personView",
 				"pickApp",
 				"pickHomeApp",
@@ -554,7 +553,7 @@ describe("the entry points", () => {
 		assert.equal(names.filter((name) => name.endsWith("Icon")).length, 68);
 	});
 
-	it("`/v1/testing`: the plugin tier, the test server, a root's worker scripts, the browser driver, people and typed ids", () => {
+	it("`/v1/testing`: plugin tier, test server, worker scripts, harness, browser driver, people, ids", () => {
 		assert.deepEqual(own(testing), [
 			"BROWSER_SKIP",
 			"Browser",
@@ -566,6 +565,7 @@ describe("the entry points", () => {
 			"openPage",
 			"owner",
 			"person",
+			"testHarness",
 			"testModelProvider",
 			"testPlugin",
 			"testServer",

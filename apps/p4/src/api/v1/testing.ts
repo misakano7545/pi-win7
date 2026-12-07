@@ -5,7 +5,8 @@
 // in as any principal the test names (`test-sign-in.ts`: p4's base has no sign-in of its own). `workerScripts`: the
 // worker scripts of a root's plugins as a Pi builds them, what a runner's (or a wrap's) start and reload ship.
 // `openPage` and `Browser`: a page test's server and headless browser (`open-page.ts`, `browser.ts`). `person` and
-// `owner`: the people a test signs in as (`test-people.ts`).
+// `owner`: the people a test signs in as (`test-people.ts`). `testHarness`: a plugin's harness part run with an agent
+// on a faux model, the session's worker in the test's process linked to a test server (`test-harness.ts`).
 
 import { mkdir, mkdtemp, readdir, realpath, rm, stat, symlink } from "node:fs/promises";
 import { hostname, tmpdir, userInfo } from "node:os";
@@ -47,7 +48,7 @@ import {
 	startServer,
 	usedRunner,
 } from "../../server.ts";
-import { WORKER_MODULES, workerCoreFacet, workerEnding } from "../../worker.ts";
+import { WORKER_MODULES, workerCoreFacet, workerRuntime } from "../../worker.ts";
 import type { SessionId } from "./ids.ts";
 import { testSignIns } from "./test-sign-in.ts";
 
@@ -55,6 +56,7 @@ export type { TestedPlugin } from "@earendil-works/chord/plugins";
 export type { ServerError } from "../../server.ts";
 export { BROWSER_SKIP, Browser, DESKTOP, PHONE, SHOTS, type Viewport } from "./browser.ts";
 export { type OpenedPage, type OpenPageOptions, openPage, type PagePerson } from "./open-page.ts";
+export { type TestHarness, type TestHarnessOptions, type ToolResultText, testHarness } from "./test-harness.ts";
 export { ids } from "./test-ids.ts";
 export { TEST_MODEL_PROVIDER, testModelProvider } from "./test-model-provider.ts";
 export { owner, person } from "./test-people.ts";
@@ -212,9 +214,7 @@ function workerStubs(
 	dir: string,
 	images: ImageProcessor,
 ) {
-	const close = facet.close ?? (() => {});
-	const ending = workerEnding(facet.session, close);
-	const runtime = {
+	const runtime = workerRuntime({
 		session: facet.session,
 		host,
 		store,
@@ -223,13 +223,8 @@ function workerStubs(
 		images,
 		// From source and from an install's compiled API alike, pi-codemode finds its own worker file.
 		codemode: { worker: undefined },
-		close,
-		end: ending.end,
-		atEnd: ending.atEnd,
-		get ending() {
-			return ending.ending;
-		},
-	};
+		close: facet.close ?? (() => {}),
+	});
 	return [{ name: "p4.worker", facet: workerCoreFacet(runtime) }];
 }
 
@@ -448,10 +443,12 @@ async function startTestServer(
 }
 
 /**
- * Links every entry of the built-in root `builtIn` (a relative one from the working directory) into `kept` but the
- * plugins named in `leaveOut`, each of which must be one of its plugin directories: a directory at its top in which
- * discovery finds a plugin, as the server's would. Each link names its entry by its absolute path, so it resolves from
- * `kept` as from the root.
+ * Links every plugin folder of the built-in root `builtIn` (a relative one from the working directory; one repository)
+ * into `kept` but the plugins named in `leaveOut`, each of which must be one of its plugin folders: a directory at its
+ * top in which discovery finds a plugin, as the server's would. `kept` is a root of repositories, one per link, named
+ * as in the built-in root; the repository's `package.json` stays behind (it lists folders, and a link leaving a
+ * repository is refused; the built-ins have no dependencies to install). Each link names its folder by its absolute
+ * path, so it resolves from `kept` as from the root.
  */
 async function linkBuiltIn(
 	builtIn: string,
@@ -471,9 +468,7 @@ async function linkBuiltIn(
 	const unknown = leaveOut.filter((name) => !named.has(name));
 	if (unknown.length > 0) throw new Error(`testServer: leaveOut names no built-in plugin: ${unknown.join(", ")}`);
 	const left = new Set(leaveOut);
-	for (const entry of entries) {
-		if (!left.has(entry.name)) await symlink(join(root, entry.name), join(kept, entry.name));
-	}
+	for (const name of named) if (!left.has(name)) await symlink(join(root, name), join(kept, name));
 }
 
 /** Removes the tested plugins' root and the built-in root of links, if one was made. */

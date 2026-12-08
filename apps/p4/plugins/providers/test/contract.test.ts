@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { type Brand, memberNames } from "@earendil-works/p4/v1";
 import type { DeviceId as BackupDeviceId } from "../../backup/contract.ts";
-import type { DeviceId, OperationId } from "../contract.server.ts";
+import type { DeviceId } from "../contract.server.ts";
 import {
 	type AttemptId,
 	BUILT_IN_MODEL_PROVIDERS,
@@ -30,13 +30,20 @@ describe("the built-in kinds", () => {
 		assert.ok(BUILT_IN_MODEL_PROVIDERS.every(({ name }) => name !== ModelProviderV1.name));
 	});
 
-	it("each implements the interface with its members and ticks only, made by people", () => {
+	it("each implements the interface with its members and ticks only, made by people from Editor", () => {
 		for (const Kind of BUILT_IN_MODEL_PROVIDERS) {
 			assert.equal(Kind.info.interface?.name, ModelProviderV1.name);
-			assert.equal(Kind.info.makers, "people");
+			assert.deepEqual(Kind.info.make, { atLeast: { people: "editor", agents: "editor" }, for: "people" });
 			assert.deepEqual(memberNames(Kind.contract), memberNames(ModelProviderV1.contract));
-			assert.deepEqual(Kind.info.for, { use: "agents", manage: "people" });
-			assert.deepEqual(Kind.info.defaultTicks, { agents: ["use"] });
+			assert.deepEqual(Kind.info.for, { read: "people", use: "agents", manage: "people" });
+			assert.deepEqual(
+				[
+					Kind.info.atLeast.read?.people.rung,
+					Kind.info.atLeast.use?.agents.rung,
+					Kind.info.atLeast.manage?.people.rung,
+				],
+				["viewer", "viewer", "admin"],
+			);
 		}
 	});
 });
@@ -58,9 +65,7 @@ describe("the plugin's own ids", () => {
 			const flow: FlowName = other;
 			// @ts-expect-error nor a question's id
 			const prompt: PromptId = other;
-			// @ts-expect-error nor a credential write's id
-			const operation: OperationId = other;
-			return [asBackup, asProviders, model, providerType, attempt, flow, prompt, operation];
+			return [asBackup, asProviders, model, providerType, attempt, flow, prompt];
 		};
 		assert.equal(typeof check, "function");
 	});

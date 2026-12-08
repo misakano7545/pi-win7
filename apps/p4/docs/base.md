@@ -13,21 +13,23 @@ pages, clients    reach everything through the server (WebSocket /chord, a sign-
 session workers   one process per session, host Session({ session }): its own lock, store and worker facets
 ```
 
-Beside them: the **supervisor** (restarts a crashed background server, 1 s doubled per crash in a row, at most 30 s: `src/supervisor.ts:21`), the
+Beside them: the **supervisor** (restarts a crashed background server, 1 s doubled per crash in a row, at most 30 s:
+`src/supervisor.ts`; one that asked for a restart at once), the
 **`p4` command**, and **code-mode threads** inside a worker.
 
 | `src/` | What |
 | --- | --- |
 | `bin.ts`, `supervisor.ts` | the command (`start`, `server`, `status`, `stop`, `restart`, `apply`, `list`) |
 | `local-socket.ts` | `server.sock`, `supervisor.sock`: each a lock and the command's channel |
-| `files.ts` | the data directory (`~/.pi/p4/<name>` or `--dir`), private modes, `openPrivateStore`, `writePrivate` |
+| `files.ts` | the data directory (`~/.pi/p4/<name>` or `--dir`), private modes, `openPrivateStore`, `writePrivate`, the staged data a start takes (`takeStaged`) |
 | `server.ts`, `worker.ts` | the bootstraps: socket or session lock, store, host, plugins, the route, `ServerRuntime`, `WorkerRuntime` |
 | `app.ts` | `P4Principal`, `callerKey`, `API`, `KINDS` (facet kinds and their host packages) |
 | `api/v1/ids.ts`, `api/v1/test-ids.ts` | the typed ids (`WorkspaceId`, `SessionId`, `ThingId`, keys, `KindName`, `EpochMs` with `epochNow`, `epochPlus`, `epochOf` and `NO_TIME`, `FolderPath`, `WorkspacePath`, `ViewId`, `PI_WORKSPACE`; target §2) and the tests' `ids` (`/v1/testing`) |
 | `applying.ts`, `apply-records.ts`, `base-code.ts`, `observed-plugins.ts`, `plugin-failures.ts` | the apply path, its record, base-change detection, the plugins view |
 | `links.ts`, `route-recovery.ts`, `closing-link.ts`, `current-workers.ts` | open links per sign-in; restarts held against an unsettled start; each session's current worker |
 | `install.ts`, `codemode-worker.ts` | checkout or release layout, the worker's entry and V8 flags |
-| `api/v1/`, `web/` | the API (below); the page base ([page.md](page.md)): one slot, `PageRoot`, the chrome fills |
+| `daemons.ts` | pi-env's daemons (`piEnvDaemons`, through `/v1/server` and `/v1/worker`): `P4_PI_ENV_DAEMONS` (a directory laid out as pi-env's `bin/`), the only place when set (set but naming no directory, or empty, throws); else this machine's own is a checkout's cargo build (`npm run build:daemon` in `packages/env`: release, then debug), then the installed pi-env's `bin/`, which a release carries for every supported system. A daemon is a regular file, through valid links. Resolved at each call, so a facet's setup can read it |
+| `api/v1/`, `web/` | the API (below); the page base ([page.md](page.md)): one slot, `PageRoot`, the chrome fills; its page facet serves `PageRoot`, `Components`, `PageConnection` and `LinkBase` (the host bridge contributes a framing host's link base), and contributes `p4.follow-links`: one `click` listener on the document (`followLinks(base)`, `api/v1/follow-links.ts`) moving the page in place at a plain click on a link to its own address (`ownAddress`, `api/v1/link.ts`, with `LinkBase` and `useLinkHref`), the link base read at each click |
 
 **Principals are identity only:** `{ kind: "person", person, name, signIn? }` (a `PersonId`), `{ kind: "worker",
 session }` (a `SessionId`), `{ kind: "server" }`. A session worker's host address is `Session({ session })`. Every host
@@ -50,6 +52,11 @@ The route to workers (`admitRoute`) lets the server in, never a worker, and a pe
 - **`p4 stop`** asks `stop`; past `--wait` (10 s, `src/bin.ts:69`) it kills the server, supervisor and workers still running.
 - **Failures:** one nobody awaits goes to `reportError` (stderr; `logs/server.log` for a background server).
   `storage_failed` closes the server, which exits non-zero; the supervisor starts it again.
+- **A restart server code asks for** (`ServerRuntime.restart()`): the server closes and exits `RESTART_EXIT` (75);
+  the supervisor starts it again at once, logged "the server restarts", no crash's wait. A foreground `p4 server`
+  only stops. Each start first takes the data staged to replace the Pi's (`stagedDir`): once marked complete
+  (`completeStaged`, written last) each staged entry (`server/`, `workers/`) replaces its namesake; unmarked staged data
+  is dropped, so a restore cut off leaves the Pi as it was. The backup's restore uses it (`plugins/backup/onboarding.ts`).
 
 A command is a plugin's contribution, never the base's (the control plugin's):
 
@@ -109,9 +116,9 @@ One at a time; a requester's abort counts only before the rollout's first step; 
 | Entry point | For | Holds (target-api §2 lists every name) |
 | --- | --- | --- |
 | `@earendil-works/p4/v1` | every facet; browser-safe | `plugin` (every name a plugin declares, target §2 "Names"), Chord's root less its definers of names, context helpers, `defineFacet`, `Server`, `Session`, `contribute`, `until`, `checkValue`, `withTicks`, `reportError`; the things layer's shared names, every built-in kind and contract |
-| `/v1/server` | server facets | Chord's HTTP surface, `ServerRuntime`, `WorkerRunners`, `WorkerRunnerWraps`, `LinkOpened`, `SignedOutPageScripts`, `ServerCommands`, `SessionAccess`, control messages, `processLock`, token helpers, `thingServer` and the things layer's server objects |
-| `/v1/worker` | worker facets | `WorkerRuntime`, `WorkerBusy`, Durable's and pi-ai's worker surface, the harness's parts, `chord`, `admitBySessionAccess` |
-| `/v1/web` | web facets | Chord's React bindings, `PageRoot`, `PageConnection`, component tokens, the route, icons, the things page side, chrome and layout |
+| `/v1/server` | server facets | Chord's HTTP surface, `ServerRuntime`, `WorkerRunners`, `WorkerRunnerWraps`, `LinkOpened`, `SignedOutPageScripts`, `ServerCommands`, `SessionAccess`, control messages, `processLock`, token helpers, `piEnvDaemons` and pi-env's client, `thingServer` and the things layer's server objects |
+| `/v1/worker` | worker facets | `WorkerRuntime`, `WorkerBusy`, Durable's and pi-ai's worker surface, `piEnvDaemons` and pi-env's client, the harness's parts, `chord`, `admitBySessionAccess` |
+| `/v1/web` | web facets | Chord's React bindings, `PageRoot`, `PageConnection`, component tokens, the route, the link base (`LinkBase`, `useLinkHref`), icons, the things page side, chrome and layout |
 | `/v1/testing` | a plugin's `test/` | `testPlugin`, `testServer`, `workerScripts`, `testHarness` (`held`, `respond`, `harness`, `ask`, `results`, `sections`, `reload`, `restart`, `close`), `openPage`, `Browser`, `testModelProvider`, `person`, `owner` |
 
 - **Instances:** each process hands plugins its own copy of these modules (`SERVER_MODULES` in `server.ts`,
@@ -132,7 +139,7 @@ The base's own tests in `test/` add:
 | --- | --- |
 | `test/topology.ts` | server and workers as hosts in one process with the real `serverCoreFacet`, `admitRoute`, `workerCoreFacet`; `client`, `reload`, `count`. No fork, IPC or apply |
 | `test/command.test.ts` | `p4` as processes on a temporary home: crashes, stale sockets, hung servers |
-| `npm run release:p4:local -- --out /tmp/p4-release --force` (repository root) | the installed package, a third-party plugin on the installed API |
+| `npm run release:p4:local -- --out /tmp/p4-release --force` (repository root) | the installed package, a third-party plugin on the installed API; it needs every system's pi-env daemon in `packages/env/bin/` first, prebuilt (CI's `env-daemons` artifacts, or a released pi-env's `bin/` of the same version), and refuses otherwise |
 | `test/apply.test.ts` with `copyApp` (`test/copied.ts`) | a copy of p4 as `p4 server`, its base files edited, applied |
 
 Helpers: `test/support.ts` (`PROBE`, `AGENTS_PROBE` with `letIn` and `WITHOUT_SESSIONS`, `ANN`, `launch`,
@@ -245,7 +252,7 @@ Under `apps/p4/`:
   `:427-442` (tokens); `src/api/v1/worker.ts:132-185`; `src/api/v1/session-access.ts`, `check-value.ts`,
   `chord-scope.ts`.
 - The server's start: `src/server.ts:305-329` (the route), `:353-377` (`ServerRuntime`), `:378-389` (core facets).
-- Tests: `test/until.ts`; `src/api/v1/testing.ts:92-144` (`testPlugin`), `:256-443` (`testServer`).
+- Tests: `test/until.ts`; `src/api/v1/testing.ts:93-145` (`testPlugin`), `:258-470` (`testServer`).
 
 ## Don't copy
 
@@ -276,6 +283,7 @@ Under `apps/p4/`:
 | links and sign-ins at the route | `src/links.ts`, `src/route-recovery.ts`, `plugins/sign-in/sign-ins.ts` |
 | an API name | `target-api.md` §2, `test/entry-points.test.ts`, `test/api.test.ts` |
 | release, worker flags | `src/install.ts`, `test/release/release.test.ts` |
+| where a pi-env daemon comes from | `src/daemons.ts`, `test/daemons.test.ts`, `scripts/release-local.ts` (`missingDaemons`) |
 | the harness | `src/api/v1/testing.ts`, `test/{topology,support,until,copied,mutate,mutations}.ts` |
-| the page base | [page.md](page.md); `src/web/page.tsx`; `src/api/v1/{route,page-history,sheet,popup,viewport,held}.ts` |
+| the page base | [page.md](page.md); `src/web/page.tsx`; `src/api/v1/{route,link,follow-links,page-history,sheet,popup,viewport,held}.ts` |
 | Chord's routes, workers, reload | Chord `docs/design.md` §23 and §21, `docs/http-workers/book.md` |

@@ -117,7 +117,7 @@ export class Checks {
 			reads,
 			kinds: () => kinds,
 			catalog: () => now.catalog,
-			accessOf: stepAccess(reads),
+			accessOf: stepAccess(reads, kinds),
 			memo: stepRoles(),
 			context: this.#s.context(),
 		});
@@ -180,6 +180,17 @@ export function moveCheck(
 			invalid("args", `things: no Move where ${thing} is and here`, {
 				message: messages.message("mayNotMove"),
 			}),
+	};
+}
+
+/**
+ * `caller` an owner now (a person with the owner flag, read at the write's turn): what removing a person or ending their
+ * sign-ins asks (target §10). Refused with `ownersOnly`.
+ */
+export function ownerCheck(caller: Caller): Permission {
+	return {
+		allowed: (asks) => caller.kind === "person" && asks.reads.persons.get({ person: caller.person })?.owner === 1,
+		refusal: () => forbidden("things: only an owner removes people", { message: messages.message("ownersOnly") }),
 	};
 }
 

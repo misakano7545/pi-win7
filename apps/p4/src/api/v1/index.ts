@@ -1,16 +1,16 @@
-// p4's API, version 1, for every host kind (`@earendil-works/p4/v1`): Chord's plugin surface re-exported once, less
-// its definers of names, `plugin()` (the one way a plugin makes a name: target §2, "Names"), pi-ai's types of
-// providers, `defineFacet` typed with p4's principals, p4's host kinds, and the helpers for plugins: `withTicks`
-// (`with-ticks.ts`), `checkValue` (`check-value.ts`: a value from outside checked against a schema), `contribute`,
-// `until` and `reportError`. Plugins import this module, never Chord: their builds leave it out and each process passes
-// its own instance in. Browser-safe: no Node module. The built-in plugins' promised declarations (target-api.md §2):
-// the things layer's shared names and kinds (`Workspace`, the shared types), every built-in kind and interface
-// (`NotesKind`, the environments plugin's `MachineV1`, `ThisDevice` and its picker `Machines`, the secrets plugin's
-// `VaultV1` and `FileVaultKind`, the backup plugin's `BackupKind`, the tools plugin's `CodingToolsKind`, the prompt
-// plugin's `InstructionsKind`) and the control plugin's `ControlPlugins`; later items add theirs. Their files are base
-// files. Those files import this module in turn: what they use of it at their top level is Chord's (a re-export,
-// evaluated first) or `plugin()` (declarations only at its module's top level), never another name this module defines
-// itself.
+// p4's API, version 1, for every host kind (`@earendil-works/p4/v1`): Chord's plugin surface re-exported once, less its
+// definers of names, `plugin()` (the one way a plugin makes a name: target §2, "Names"), pi-ai's types of providers,
+// `defineFacet` typed with p4's principals, p4's host kinds, and the helpers for plugins: `withTicks`
+// (`with-ticks.ts`), `checkValue` (`check-value.ts`: a value from outside checked against a schema), `described`
+// (`described.ts`: a field's description a model reads), `contribute`, `until` and `reportError`. Plugins import this
+// module, never Chord: their builds leave it out and each process passes its own instance in. Browser-safe: no Node
+// module. The built-in plugins' promised declarations (target-api.md §2): the things layer's shared names and kinds
+// (`Workspace`, the shared types), every built-in kind and interface (`NotesKind`, the environments plugin's
+// `MachineV1`, `ThisDevice` and its picker `Machines`, the secrets plugin's `VaultV1` and `FileVaultKind`, the backup
+// plugin's `BackupKind`, the tools plugin's `CodingToolsKind`, the prompt plugin's `InstructionsKind`), the control
+// plugin's `ControlPlugins` and the files plugin's `Files`; later items add theirs. Their files are base files. Those
+// files import this module in turn: what they use of it at their top level is Chord's (a re-export, evaluated first) or
+// `plugin()` (declarations only at its module's top level), never another name this module defines itself.
 
 import type { TableDefinition } from "@earendil-works/chord";
 import {
@@ -30,7 +30,7 @@ import { SessionId } from "./ids.ts";
 
 // Chord's root, less its definers of names (`local`, `remote`, `defineRegistry`, `defineTable`, `defineDocument`,
 // `defineJob`, `defineMessages`, `defineColumns`, `hostKind`): a plugin names what it declares through `plugin()`
-// ("Names", target §2); the base declares its own `p4.` names with Chord's definers directly. `defineFacet` is this
+// ("Names", target §2); the base declares its own `pi.` names with Chord's definers directly. `defineFacet` is this
 // module's own, `RunState` the sessions plugin's.
 export {
 	type AcceptsTable,
@@ -530,7 +530,11 @@ export {
 	type MentionWhere,
 	PartyMention,
 } from "../../../plugins/mentions/contract.ts";
-export { MySignIn, MySignIns } from "../../../plugins/sign-in/contract.ts";
+// How a source ranks a label against a query, one scale on every host (a server's search too, target §18).
+export { rankLabel } from "../../../plugins/mentions/rank.ts";
+// A plugin's versioned personal setting.
+export type { Preference } from "../../../plugins/preferences/contract.ts";
+export { MySignIn, MySignIns, PeopleSignIns, PersonSignIns } from "../../../plugins/sign-in/contract.ts";
 // The things layer's shared names. Its modules import this one in turn, so this module is the entry: importing
 // one of them (`contract.ts`, `interface.ts`, `messages.ts`) before this module throws a `ReferenceError`; plugins
 // import only this module, the things plugin's tests import it first (testing.md). The built-in kinds come last
@@ -561,15 +565,15 @@ export { KindView, ThingKindsView } from "../../../plugins/things/kinds-view.ts"
 export {
 	AgentsPage,
 	AgentsPicker,
+	AllGroups,
+	AllInviteLinks,
+	AllPeople,
 	ArchivedList,
 	ArchivedRow,
 	ArchivedRowOrder,
 	ChildPresence,
 	ChildRow,
 	ChildRowOrder,
-	DescendantRow,
-	DescendantRowOrder,
-	DescendantsList,
 	InviteLinks,
 	InviteUses,
 	LinkRow,
@@ -580,6 +584,12 @@ export {
 	PickerList,
 	PickerRow,
 	PickerRowOrder,
+	PiGroupRow,
+	PiGroupRowOrder,
+	PiLinkRow,
+	PiLinkRowOrder,
+	PiPersonRow,
+	PiPersonRowOrder,
 	QUERY_MAX,
 	RolePlaceRow,
 	RolePlaceRowOrder,
@@ -643,6 +653,7 @@ export {
 } from "../../app.ts";
 export { agentKind, agentTool, kindOfAgent, toolOfAgent } from "./agent-names.ts";
 export { checkValue } from "./check-value.ts";
+export { described } from "./described.ts";
 export {
 	CallerKey,
 	EpochMs,
@@ -750,7 +761,7 @@ export async function until<T>(source: NativeWatchable<T>, done: (value: T) => b
  * throws: any value is a valid `error`, a cyclic object or a BigInt included.
  */
 export function reportError(what: string, error: unknown, _context: Context): void {
-	console.error(`${new Date().toISOString()} ${what}: ${described(error)}`);
+	console.error(`${new Date().toISOString()} ${what}: ${errorLine(error)}`);
 }
 
 /**
@@ -759,7 +770,7 @@ export function reportError(what: string, error: unknown, _context: Context): vo
  * nobody expected, with its stack. A value nothing of this can show (a throwing getter or `toJSON`) is shown by its
  * type alone: describing it again could run its code again.
  */
-function described(error: unknown): string {
+function errorLine(error: unknown): string {
 	try {
 		if (isChordError(error)) return `${error.code}: ${error.message}${causeOf(error)}`;
 		if (error instanceof PluginError) return `${error.code}: ${error.message}${detailsOf(error)}${causeOf(error)}`;
@@ -770,7 +781,7 @@ function described(error: unknown): string {
 		// `this[key]` is the value before its `toJSON` (Chord's errors have one): errors are described, not serialized.
 		return JSON.stringify(error, function (this: Record<string, unknown>, key, value: unknown) {
 			const raw = this[key];
-			if (isChordError(raw) || raw instanceof Error) return described(raw);
+			if (isChordError(raw) || raw instanceof Error) return errorLine(raw);
 			if (typeof value === "bigint") return `${value}n`;
 			if (typeof value !== "object" || value === null) return value;
 			while (ancestors.length > 0 && ancestors.at(-1) !== this) ancestors.pop();
@@ -791,13 +802,11 @@ function detailsOf(error: PluginError): string {
 /** `error`'s cause, when it has one, as " (cause: ...)". */
 function causeOf(error: Error): string {
 	if (error.cause === undefined) return "";
-	return ` (cause: ${error.cause instanceof Error ? error.cause.message : described(error.cause)})`;
+	return ` (cause: ${error.cause instanceof Error ? error.cause.message : errorLine(error.cause)})`;
 }
 
 // The built-in kinds, last: their contracts call `defineThing` as they load, so the things layer's modules (re-exported
 // above) are evaluated first. A module's imports evaluate in the order they are written, wherever they stand.
-// Super Admin's app token.
-export { AdminApp } from "../../../plugins/admin/contract.ts";
 // The backup plugin's kind: the one backup thing in Pi, whose Settings part any app's settings screen embeds.
 export { BackupKind } from "../../../plugins/backup/contract.ts";
 // The coding app's token (from a module of its own: the coding plugin's contract reads the built-in kinds as it loads).
@@ -827,6 +836,9 @@ export {
 	MachineV1,
 	ThisDevice,
 } from "../../../plugins/environments/contract.ts";
+// The files plugin's object (target §4, "Calls naming another thing"): a machine's files as a person reaches them and
+// what it answers.
+export { FileContent, FileEntry, Files, FilesCursor, FilesPage } from "../../../plugins/files/contract.ts";
 // The home app's token.
 export { HomeApp } from "../../../plugins/home/contract.ts";
 export { type NotebookId, NotesKind, NotesView } from "../../../plugins/notes/contract.ts";
@@ -853,10 +865,11 @@ export {
 // `ProviderTypeId` (the login import maps a found key's provider to its kind).
 export { BUILT_IN_PROVIDERS, providerTypeOf } from "../../../plugins/providers/kinds.ts";
 export { FileVaultKind, VaultV1 } from "../../../plugins/secrets/contract.ts";
-// The sessions plugin's shared names (target §9, §20): the agent thing, the session workspace kind, its summary and
-// its readers' read mark, the session defaults, a conversation's run, where a session starts, the nullable choices,
-// and an agent conversation on the session's worker (`AgentConversation`, "Reaching the worker") with what its members
-// take and answer.
+// The sessions plugin's shared names (target §9, §20): the agent thing, the session workspace kind, its summary and its
+// readers' read mark, the session defaults, a conversation's run, where a session starts, the nullable choices, who has
+// a session open now (`SessionPresence`: how many and the first few; `SessionHere`: everyone, a page at a time; with
+// `PresentPerson`), and an agent conversation on the session's worker (`AgentConversation`, "Reaching the worker") with
+// what its members take and answer.
 export {
 	AgentConversation,
 	AgentKind,
@@ -867,12 +880,15 @@ export {
 	type ImageReference,
 	LocationOrNull,
 	ModelChoiceOrNull,
+	PresentPerson,
 	ReadAt,
 	RunState,
 	SAID_MAX,
 	Send,
 	SendPart,
 	SessionDefaultsKind,
+	SessionHere,
+	SessionPresence,
 	SessionSummary,
 	SessionWorkspace,
 	StartLocation,

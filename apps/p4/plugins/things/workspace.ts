@@ -1,7 +1,7 @@
 // Workspaces (target §8): every workspace is held through one contract, `Workspace` (params `{ workspace }`), served by
 // the things layer with one admission; a session, a project and the coding app differ only in their workspace kind
 // (`defineWorkspace`: `leaf`, `agent`, `make`, `input`, `showsThings`, `views`, `summary`), its hooks
-// (`workspaceServer`) and its look (`workspacePage`). A workspace is no thing: its own line in `p4.things.workspaces`
+// (`workspaceServer`) and its look (`workspacePage`). A workspace is no thing: its own line in `pi.things.workspaces`
 // holds its kind, name, what it opens with, whether it is Private, and its maker beside its place in the tree. Roles
 // decide (target §11): a party with a rung at a workspace is present there and below, and the contract's ticks name the
 // lowest rung that has them, the same table for every workspace kind (a workspace kind declares no ticks and no rungs):
@@ -12,7 +12,7 @@
 // `present`, which gives `makes`, to everyone present (an inert holder has no `makes`), and `make`, which gives
 // `makeThing` and `makeWorkspace`, while `makes` offers anything (each kind's `make` decides). Changed in place at
 // version 1 (the roles build starts from fresh data). The things plugin declares its two workspace kinds itself,
-// `p4.things.pi`, the root, and `p4.things.plain`.
+// `pi.things.pi`, the root, and `pi.things.plain`.
 
 import {
 	arr,
@@ -93,8 +93,11 @@ const MINUTE = 60_000;
 /** A day, in ms: an invite is valid at most 90 of them (the wire's bound: a link is not a standing door). */
 const DAY = 24 * 60 * MINUTE;
 
-/** A name people give a thing or a workspace: 1 to 200 characters. */
-const Name = str({ min: 1, max: 200 });
+/** The most characters a name people give a thing, a workspace, a person or a group has (the wire's bound). */
+export const NAME_MAX = 200;
+
+/** A name people give a thing or a workspace: 1 to `NAME_MAX` characters. */
+const Name = str({ min: 1, max: NAME_MAX });
 
 /** A make's request over the wire: the kind (a thing kind, or a workspace kind), the name, its input. */
 const MakeArgs = obj({ kind: KindName, name: Name, input: unknown() });
@@ -112,17 +115,17 @@ export type StarterThing = Static<typeof StarterThing>;
  * A workspace, held by anyone present there (target §8, §11): its info, what the caller may make here, the workspaces
  * right below (`children`: whole and live, followed only while watched: watching it is expanding the node), and every
  * change one of its ticks gives; held inert on a path to where they are present (`info` without facts, `children`
- * toward their presence). `workspace` `""` holds Pi, whatever its id (`useWorkspace()`). Method names differ from tick
- * names (decision 173): Move gives `removeThing`, `moveThing` (things), `archiveWorkspace`, `removeWorkspace`,
- * `moveWorkspace` and `moveReport` (a workspace right below); Rename `setName` and `setOpensWith` (the workspace itself),
- * `renameThing` and `setView` (things here); Hide `hideThing` and `setShowsThings`; Share the people calls (`setRole`,
- * `unsetRole`, `setPrivate`, `invite`, `revokeInvite`, `makeGroup`; whom to give a role is `PickerList`'s); the
- * internal tick `make` gives `makeThing` and `makeWorkspace`.
+ * toward their presence). `workspace` `""` holds Pi, whatever its id (`useWorkspace(PI_WORKSPACE)`). Method names
+ * differ from tick names (decision 173): Move gives `removeThing`, `moveThing` (things), `archiveWorkspace`,
+ * `removeWorkspace`, `moveWorkspace` and `moveReport` (a workspace right below); Rename `setName` and `setOpensWith`
+ * (the workspace itself), `renameThing` and `setView` (things here); Hide `hideThing` and `setShowsThings`; Share the
+ * people calls (`setRole`, `unsetRole`, `setPrivate`, `invite`, `revokeInvite`, `makeGroup`; whom to give a role is
+ * `PickerList`'s); the internal tick `make` gives `makeThing` and `makeWorkspace`.
  */
 export const Workspace = thingsPlugin.remote("workspace", {
 	version: 1,
-	// `""` is Pi, resolved on the server: a page starts a reader's tree at `useWorkspace()` without naming Pi's id (a
-	// param can't be optional: Chord's params are required scalars).
+	// `""` is Pi, resolved on the server: a page starts a reader's tree at `useWorkspace(PI_WORKSPACE)` without naming
+	// Pi's id (a param can't be optional: Chord's params are required scalars).
 	params: { workspace: WorkspaceId },
 	hostAddress: () => Server(),
 	// The workspace the hold names: itself, or Pi's id for `""`, resolved by the admission for the object.
@@ -178,8 +181,9 @@ export const Workspace = thingsPlugin.remote("workspace", {
 		/** Sets the view `thing`, living here, opens with ("Opens with"); `null` clears it. */
 		setView: method(obj({ thing: ThingId, view: union([str<ViewId>({ max: 256 }), nul()]) })),
 		/**
-		 * Hides or shows one thing from above here (and below), never a thing living here; hiding (`shown: false`) a
-		 * thing of an `override` kind is refused (it would bring back the one above); showing one is allowed.
+		 * Hides or shows one thing from above here (and below), never a thing living here; hiding (`shown: false`) one of
+		 * an `override` kind hides every one of its kind from above here, but one shown here by its own switch (none
+		 * falls back to one further up).
 		 */
 		hideThing: method(obj({ thing: ThingId, shown: bool() })),
 		/**
@@ -326,7 +330,7 @@ export function defineWorkspace<const I extends Schema, const W extends readonly
 }
 
 /**
- * The `Workspace` contract as a kind of the things layer (`p4.things.workspace`): whom each tick is for (all: a setup
+ * The `Workspace` contract as a kind of the things layer (`pi.things.workspace`): whom each tick is for (all: a setup
  * agent holds them as a person does) and the lowest rung that has it, read through the one rung table as any kind's
  * (target §8, ERNDL-1534). The internal ticks are granted by the admission, never by rung (left at Admin's here and
  * taken out of every answer). No thing is of it, and nobody makes one: workspaces are made by their workspace kinds.

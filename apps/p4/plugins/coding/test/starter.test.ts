@@ -2,7 +2,7 @@
 // with to the coding app while it is `null`, keeps any other view or app (the owner's choice), and writes its record
 // either way, so a later start changes nothing: Pi's Opens with changed afterwards (in Pi's Settings) is kept across a
 // restart. A Pi in use the plugin is installed into gets the same rule. No workspace is made. On a fresh Pi's page the
-// owner's switcher lists Coding under Apps, opening the app rooted at Pi.
+// owner's switcher lists Coding, opening the app rooted at Pi.
 
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
@@ -25,16 +25,16 @@ import { StarterStore, starterPass } from "../starter.ts";
 import { opensWithOf, starterOpensWith } from "./starter-coding.ts";
 
 /** The coding plugin's name. */
-const NAME = ids.plugin("p4.coding");
+const NAME = ids.plugin("pi.coding");
 
 /** The tools plugin: Pi's seeded coding tools are its kind. */
-const TOOLS = { name: "p4.tools", facet: toolsServer };
+const TOOLS = { name: "pi.tools", facet: toolsServer };
 
 /** The coding plugin's facet without its starter: its kind alone, as before the plugin first started in this Pi. */
 const KINDS_ONLY: Facet<P4Principal> = defineFacet((host) => serveProject(host));
 
 /** The coding app, as an Opens with names it. */
-const CODING: OpensWith = { kind: "app", app: ids.view("p4.coding.app") };
+const CODING: OpensWith = { kind: "app", app: ids.view("pi.coding.app") };
 
 let s: SessionsServer | undefined;
 
@@ -94,8 +94,8 @@ describe("Pi opening with the coding app", () => {
 
 	it("keeps another view or app a Pi in use opens with, the record written all the same", async () => {
 		for (const mine of [
-			{ kind: "view", view: ids.view("p4.notes.notes") },
-			{ kind: "app", app: ids.view("p4.admin.app") },
+			{ kind: "view", view: ids.view("pi.notes.notes") },
+			{ kind: "app", app: ids.view("acme.board.app") },
 		] as const) {
 			const server = await serverWith(KINDS_ONLY);
 			await server.n.things.setOpensWith({ workspace: server.n.pi, opensWith: mine }, context);
@@ -110,7 +110,7 @@ describe("Pi opening with the coding app", () => {
 describe("a fresh Pi's coding app on the page", { skip: BROWSER_SKIP }, () => {
 	for (const viewport of [DESKTOP, PHONE]) {
 		const form = viewport.phone ? "phone" : "desktop";
-		it(`is under Apps in the owner's switcher at home and opens rooted at Pi (${form})`, async () => {
+		it(`is in the owner's switcher at home and opens rooted at Pi (${form})`, async () => {
 			let pi = "";
 			const page = await openPage(
 				{
@@ -133,14 +133,15 @@ describe("a fresh Pi's coding app on the page", { skip: BROWSER_SKIP }, () => {
 			try {
 				const { browser } = page;
 				await page.open("/");
-				const opener = viewport.phone ? "[data-place]" : "[data-switcher]";
+				const opener = "[data-switcher]";
 				await browser.wait(`document.querySelector(${JSON.stringify(opener)}) !== null`);
 				await browser.click(opener);
-				const entry = `[data-switcher-group="group:apps"] [data-switcher-app="p4.coding.app"]`;
+				const entry = `[data-switcher-popup] [data-switcher-app="pi.coding.app"]`;
 				await browser.wait(`document.querySelector(${JSON.stringify(entry)}) !== null`);
 				await browser.click(entry);
+				if (viewport.phone) await browser.click("[data-coding-rail-open]");
 				await browser.wait(`document.querySelector("[data-coding-rail='${pi}']") !== null`);
-				assert.equal(await browser.evaluate("location.pathname + location.search"), "/?app=p4.coding.app");
+				assert.equal(await browser.evaluate("location.pathname + location.search"), "/?app=pi.coding.app");
 				assert.deepEqual(browser.errors, []);
 				assert.deepEqual(page.server.errors, []);
 			} finally {

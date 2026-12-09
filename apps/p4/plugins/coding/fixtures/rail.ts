@@ -2,8 +2,9 @@
 // inputs, each a function answering fresh `RailInputs` (its calls recorded in `calls`), for the model's tests
 // (`test/rail-model.test.ts`) and for rendering a view over one state at both widths with no running Pi
 // (`test/rail-view.test.ts`, through the `coding-fixtures` test plugin). A redesign checks its views against every
-// state here. The world: Pi › pi (a project, present) › Fix deploy and Rate limit (sessions); Pi › webshop (a project,
-// folded); Pi › Experiments (a plain workspace that opens in a board app); a guest's inert way in.
+// state here. The world: Pi › Loose ends (a session); Pi › pi (a project, present) › Fix deploy and Rate limit
+// (sessions); Pi › webshop (a project, folded); Pi › Experiments (a plain workspace that opens in a board app); a
+// guest's inert way in; a fresh Pi with one session.
 
 import {
 	AgentKind,
@@ -13,13 +14,13 @@ import {
 	type ManagedRow,
 	NotesKind,
 	Plain,
-	type SelectionRow,
 	SessionDefaultsKind,
 	SessionWorkspace,
 	type ThingId,
 	type ViewId,
 	type WorkspaceId,
 } from "@earendil-works/p4/v1";
+import type { RegisteredApp, RegisteredApps } from "@earendil-works/p4/v1/web";
 import type { ComponentType } from "react";
 import type { CodingRailRow, CodingRailSection, RailAction, RailRow } from "../contract.web.ts";
 import { messages } from "../messages.ts";
@@ -33,6 +34,7 @@ export const RAIL = {
 	experiments: "ws-experiments" as WorkspaceId,
 	fixDeploy: "ws-fix-deploy" as WorkspaceId,
 	rateLimit: "ws-rate-limit" as WorkspaceId,
+	loose: "ws-loose" as WorkspaceId,
 	defaults: "th-defaults" as ThingId,
 	tools: "th-tools" as ThingId,
 	plan: "th-plan" as ThingId,
@@ -44,18 +46,40 @@ export const RAIL = {
 /** The kinds the fixtures name. */
 export const KINDS = {
 	plain: Plain.name,
-	project: "p4.coding.project" as KindName,
+	project: "pi.coding.project" as KindName,
 	session: SessionWorkspace.name,
 	defaults: SessionDefaultsKind.name,
 	tools: CodingToolsKind.name,
 	notes: NotesKind.name,
-	provider: "p4.providers.anthropic" as KindName,
+	provider: "pi.providers.anthropic" as KindName,
 	agent: AgentKind.name,
 	board: "acme.boards.board" as KindName,
 } as const;
 
 /** The apps the fixtures name: the coding app and a board app. */
-export const APPS = { coding: "p4.coding.app" as ViewId, board: "acme.boards.app" as ViewId } as const;
+export const APPS = { coding: "pi.coding.app" as ViewId, board: "acme.boards.app" as ViewId } as const;
+
+/** An app as the registry keeps it, drawing nothing. */
+const registeredApp = (app: ViewId): RegisteredApp => ({
+	app,
+	title: messages.message("app"),
+	Icon: () => null,
+	View: () => null,
+	route: undefined,
+	settings: undefined,
+	listed: true,
+	phoneBar: undefined,
+	account: undefined,
+	chrome: undefined,
+});
+
+const CODING_APP = registeredApp(APPS.coding);
+
+/** The fixtures' registered apps: the coding app and the board app, in that order. */
+const FIXTURE_APPS: RegisteredApps = {
+	byId: new Map([CODING_APP, registeredApp(APPS.board)].map((value) => [value.app, { value, plugin: value.app }])),
+	first: CODING_APP,
+};
 
 /** A recorded call of the rail's (`RailActs`), by name and its first argument. */
 export type Call = { readonly act: keyof RailActs; readonly arg: unknown };
@@ -65,6 +89,8 @@ export type RailFixture = { readonly inputs: RailInputs; readonly calls: Call[] 
 
 /** Every named state (see the file's head). */
 export const railFixtures = {
+	/** A fresh Pi with one session (Mario's first look, 2026-12-08). */
+	freshPi: () => fixture({ levels: [level(RAIL.pi, [RAIL.pi], { children: [session(RAIL.loose, "Session", 1)] })] }),
 	/** Pi with nothing below it yet. */
 	empty: () => fixture({ levels: [level(RAIL.pi, [RAIL.pi], { children: [] })] }),
 	/** The root's children not in yet. */
@@ -79,7 +105,7 @@ export const railFixtures = {
 			],
 			expanded: [RAIL.webshop],
 		}),
-	/** Pi › pi expanded with two sessions, webshop folded, Experiments opening in Board. */
+	/** Pi's session Loose ends, Pi › pi expanded with two sessions, webshop folded, Experiments opening in Board. */
 	tree: () => fixture({ levels: treeLevels(), expanded: [RAIL.project] }),
 	/** Many rows at one level. */
 	manyRows: () =>
@@ -132,7 +158,7 @@ export const railFixtures = {
 				}),
 			],
 			expanded: [RAIL.project, RAIL.fixDeploy],
-			switches: { showTree: true, showThings: true },
+			switches: { showThings: true },
 			things: {
 				[RAIL.project]: ready([
 					thing(RAIL.defaults, KINDS.defaults, "Defaults", null, { fixed: true }),
@@ -148,7 +174,7 @@ export const railFixtures = {
 		fixture({
 			levels: treeLevels(),
 			expanded: [RAIL.project],
-			switches: { showTree: true, showThings: true },
+			switches: { showThings: true },
 			things: { [RAIL.project]: ready([thing(RAIL.plan, KINDS.notes, "Release plan", null, { letIn: false })]) },
 		}),
 	/** Things on, the level's listing still loading. */
@@ -156,10 +182,10 @@ export const railFixtures = {
 		fixture({
 			levels: treeLevels(),
 			expanded: [RAIL.project],
-			switches: { showTree: true, showThings: true },
+			switches: { showThings: true },
 			things: { [RAIL.project]: { kind: "loading" } },
 		}),
-	/** A plugin's section between Active and Places, its own row look for boards, an action on sessions. */
+	/** A plugin's section before Places, its own row look for boards, an action on sessions. */
 	pluginSection: () =>
 		fixture({
 			levels: treeLevels(),
@@ -168,15 +194,6 @@ export const railFixtures = {
 			rows: [...BUILT_IN_ROWS, BOARD_ROWS],
 			actions: [SEND_TO_BOARD],
 		}),
-	/** The tree hidden, a plugin's section alone in the rail. */
-	treeHidden: () =>
-		fixture({
-			levels: treeLevels(),
-			sections: [...BUILT_IN_SECTIONS, PINNED],
-			switches: { showTree: false, showThings: true },
-		}),
-	/** The tree hidden and no other section: the rail's empty state. */
-	treeHiddenAlone: () => fixture({ levels: treeLevels(), switches: { showTree: false, showThings: false } }),
 	/** The coding plugin's entries left out: nothing drawn but the top. */
 	noSections: () => fixture({ levels: treeLevels(), sections: [] }),
 } satisfies Record<string, () => RailFixture>;
@@ -185,15 +202,12 @@ export const railFixtures = {
 const Stub: ComponentType<object> = () => null;
 
 /** The coding plugin's own sections, as its web facet contributes them (their components stand-ins). */
-export const BUILT_IN_SECTIONS: readonly CodingRailSection[] = [
-	{ id: "p4.coding.active", order: 10, Section: Stub },
-	{ id: "p4.coding.places", title: messages.message("places"), order: 50, Section: Stub },
-];
+export const BUILT_IN_SECTIONS: readonly CodingRailSection[] = [{ id: "pi.coding.places", order: 50, Section: Stub }];
 
-/** A plugin's section, Pinned, between Active and Places. */
+/** A plugin's section, Pinned, before Places, under its own title. */
 export const PINNED: CodingRailSection = {
 	id: "acme.pins.pinned",
-	title: messages.message("active"),
+	title: messages.message("app"),
 	order: 20,
 	Section: Stub,
 };
@@ -224,6 +238,7 @@ function treeLevels(): HeldLevel[] {
 			opensWith: { kind: "app", app: APPS.coding },
 			children: [
 				place(RAIL.project, "pi"),
+				session(RAIL.loose, "Loose ends", 30),
 				place(RAIL.webshop, "webshop"),
 				{ ...place(RAIL.experiments, "Experiments"), kind: KINDS.plain },
 			],
@@ -247,7 +262,7 @@ const ALL: LevelMay = { rename: true, move: true, hide: true, share: true };
 export function level(workspace: WorkspaceId, path: readonly WorkspaceId[], over: Partial<HeldLevel> = {}): HeldLevel {
 	return {
 		path,
-		kind: workspace === RAIL.pi ? ("p4.things.pi" as KindName) : KINDS.project,
+		kind: workspace === RAIL.pi ? ("pi.things.pi" as KindName) : KINDS.project,
 		name: workspace,
 		opensWith: null,
 		present: true,
@@ -325,7 +340,6 @@ type State = {
 	readonly sections?: readonly CodingRailSection[];
 	readonly rows?: readonly CodingRailRow[];
 	readonly actions?: readonly RailAction[];
-	readonly active?: readonly SelectionRow[];
 };
 
 /** A state's inputs, its acts recording their calls. */
@@ -358,24 +372,20 @@ function fixture(state: State): RailFixture {
 	};
 	const inputs: RailInputs = {
 		root: RAIL.pi,
+		// Pi opens with the coding app: the address names it with `?app=`.
+		choice: { kind: "app", app: APPS.coding },
 		// As composed: by order.
 		sections: [...(state.sections ?? BUILT_IN_SECTIONS)].sort((a, b) => a.order - b.order),
 		rows: new Map((state.rows ?? BUILT_IN_ROWS).map((row) => [row.kind, row])),
 		actions: state.actions ?? [],
 		iconOf: () => Stub,
-		appOf: (app) =>
-			app === APPS.board
-				? { title: messages.message("app"), Icon: Stub }
-				: app === APPS.coding
-					? { title: messages.message("app"), Icon: Stub }
-					: undefined,
-		isOverride: (kind) => kind === KINDS.defaults || kind === KINDS.tools,
+		apps: FIXTURE_APPS,
 		thingName: (_kind, name) => name,
-		switches: state.switches ?? { showTree: true, showThings: false },
+		appTitle: (title) => title.key,
+		switches: state.switches ?? { showThings: false },
 		levels,
 		expanded: (workspace) => expanded.has(workspace),
 		selected: undefined,
-		active: { kind: "ready", rows: state.active ?? [], moreAfter: false, more: async () => null },
 		menuLevels: new Map(),
 		linkHref: (path) => path,
 		act,

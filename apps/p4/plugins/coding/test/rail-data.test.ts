@@ -1,12 +1,11 @@
 // The rail's data, held by the app's frame (`rail-data.tsx`): a level on the address's path opens when the path reaches
 // it, then only the person's folds and expansions decide (an explicit expansion and an explicit fold survive a cold
 // pick and a pick in another project); the rail stays drawn while the next address loads; the holds: a folded level
-// holds no list, things off hold no things list, the tree hidden holds no level's children and no things list (the
-// root's Workspace alone), an expanded level with things on holds one management listing, a session's only while it
-// is expanded; opening the rail over a project of 20 sessions holds no agent thing and no transcript (no worker
-// starts), and a session's report draws again only its own row's line, its level re-sorting it to the top; the phone's
-// drawer reopened sends nothing and shows an expanded level at once; a report re-sorts no other expanded level, things
-// shown or not; a folded level's children are no longer sent.
+// holds no list, things off hold no things list, an expanded level with things on holds one management listing, a
+// session's only while it is expanded; opening the rail over a project of 20 sessions holds no agent thing and no
+// transcript (no worker starts), and a session's report draws again only its own row's line, its level re-sorting it to
+// the top; the phone's drawer reopened sends nothing and shows an expanded level at once; a report re-sorts no other
+// expanded level, things shown or not; a folded level's children are no longer sent.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -116,7 +115,7 @@ describe("the rail's expansion", { skip: BROWSER_SKIP }, () => {
 			await browser.click("[data-coding-rail-open]");
 			await browser.wait(`document.querySelector("[data-coding-drawer] [data-coding-row='${w.loose}']") !== null`);
 			// The page loads the next address's path; meanwhile the app (and its rail data) stays.
-			await gateFrames(w.page, "p4.things.locate");
+			await gateFrames(w.page, "pi.things.locate");
 			await browser.click(`[data-coding-drawer] [data-coding-row='${w.loose}']`);
 			await gatedFrames(w.page);
 			assert.equal(await browser.evaluate(`document.querySelector("[data-coding-app]") !== null`), true);
@@ -189,10 +188,13 @@ describe("the rail's cost", { skip: BROWSER_SKIP }, () => {
 			await beforeLoad(browser, COUNT_ROW_RENDERS);
 			await recordFrames(w.page);
 			await w.page.open(w.at([w.pi, w.p3]));
+			// Past the newest few, the level's sessions behind "N older": shown, every row draws.
+			await browser.wait(`document.querySelector("[data-coding-level='${w.p3}'] [data-coding-older]") !== null`);
+			await browser.click(`[data-coding-level='${w.p3}'] [data-coding-older]`);
 			await browser.wait(`document.querySelectorAll("[data-coding-sidebar] [data-coding-row]").length === 23`);
 			const held = (await sentHolds(w.page)).map(({ contract }) => contract);
 			assert.equal(
-				held.some((contract) => contract === "p4.sessions.agent" || contract === "p4.sessions.agent-conversation"),
+				held.some((contract) => contract === "pi.sessions.agent" || contract === "pi.sessions.agent-conversation"),
 				false,
 				held.join(", "),
 			);
@@ -297,7 +299,9 @@ describe("a report's cost in the rail", { skip: BROWSER_SKIP }, () => {
 				await browser.click(`[data-coding-fold='${alpha}']`);
 				await browser.wait(`document.querySelector("[data-coding-row='${other}']") !== null`);
 				if (things) {
-					await browser.click("[data-coding-show-things]");
+					// The things switch is in the rail's ⋯ menu.
+					await browser.click("[data-coding-rail-menu]");
+					await browser.click("[data-coding-things-switch]");
 					await browser.wait(
 						`document.querySelector("[data-coding-level='${alpha}'] [data-coding-thing]") !== null`,
 					);
@@ -384,7 +388,7 @@ describe("a folded level's children", { skip: BROWSER_SKIP }, () => {
 });
 
 describe("the rail's holds", { skip: BROWSER_SKIP }, () => {
-	it("holds a level's things only while it is expanded and things are on, a session's only while expanded; the tree hidden only the root (desktop)", async () => {
+	it("holds a level's things only while it is expanded and things are on, a session's only while expanded (desktop)", async () => {
 		const w = await codingWorld(DESKTOP);
 		try {
 			const { browser } = w.page;
@@ -402,7 +406,9 @@ describe("the rail's holds", { skip: BROWSER_SKIP }, () => {
 			await frames(browser);
 			assert.deepEqual(await listings(), []);
 			// Things on: the root's listing, the folded p3's none.
-			await browser.click("[data-coding-show-things]");
+			// The things switch is in the rail's ⋯ menu.
+			await browser.click("[data-coding-rail-menu]");
+			await browser.click("[data-coding-things-switch]");
 			await browser.wait(`document.querySelector("[data-coding-level='${w.pi}'] [data-coding-thing]") !== null`);
 			await frames(browser);
 			assert.equal((await listings()).length, 1);
@@ -416,18 +422,9 @@ describe("the rail's holds", { skip: BROWSER_SKIP }, () => {
 			// The session expanded: its Workspace and its listing (its agent thing listed, fixed).
 			await browser.click(`[data-coding-fold='${w.deployFix}']`);
 			await browser.wait(
-				`document.querySelector("[data-coding-level='${w.deployFix}'] [data-coding-fixed]") !== null`,
+				`document.querySelector("[data-coding-level='${w.deployFix}'] [data-coding-thing]") !== null`,
 			);
 			assert.equal((await listings()).length, 3);
-			// The tree hidden, the page loaded afresh: the root's Workspace alone, no level's children, no listing.
-			await browser.click("[data-coding-tree-switch]");
-			await browser.wait(`document.querySelector("[data-coding-places]") === null`);
-			await browser.evaluate("void (window.sentFrames = [])");
-			await w.page.open(w.at([w.pi]));
-			await browser.wait(`document.querySelector("[data-coding-tree-switch][aria-pressed='false']") !== null`);
-			await frames(browser);
-			assert.deepEqual(await listings(), []);
-			assert.deepEqual(await holdsOf(w.p3), []);
 			assert.deepEqual(browser.errors, []);
 			assert.deepEqual(w.page.server.errors, []);
 		} finally {

@@ -9,7 +9,7 @@
 import type { Context, ModelChoice, Reference, Watchable } from "@earendil-works/p4/v1";
 import { BACKGROUND_CONTEXT, type SessionId, type WorkspaceId, withCancel } from "@earendil-works/p4/v1";
 import { plugin, useHeld, useHeldAll, useMessages, useWatch } from "@earendil-works/p4/v1/web";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type Ref as ReactRef, useEffect, useMemo, useRef, useState } from "react";
 import {
 	type ModelInfo,
 	ModelProviderModels,
@@ -21,13 +21,14 @@ import {
 import { messages } from "./messages.ts";
 
 /** The plugin's names on the page: its component tokens. */
-const providersWeb = plugin("p4.providers");
+const providersWeb = plugin("pi.providers");
 
 /**
  * The model picker's look: `"field"`, Elanor's field triggers in a group, for a form; `"ghost"`, compact ghost triggers
- * as the toolbar's own parts (no group: the toolbar, a flex row such as the composer's footer, lays them out).
+ * as the toolbar's own parts (no group: the toolbar, a flex row such as the composer's footer, lays them out); `"rows"`,
+ * settings rows ("Model" and "Thinking", each a row of a `RowList` whose press opens its list).
  */
-export type ModelPickerVariant = "field" | "ghost";
+export type ModelPickerVariant = "field" | "ghost" | "rows";
 
 /**
  * What the picker takes: the model providers' rows (`undefined` while loading), the choice, how to change it, where the
@@ -38,6 +39,8 @@ export type ModelPickerProps = {
 	readonly value: ModelChoice | null;
 	/** Without it the choice is plain text. */
 	readonly onChange?: (choice: ModelChoice) => void;
+	/** With it the model's list offers "No model" first (the choice `null`, checked while chosen), its pick here. */
+	readonly onNone?: () => void;
 	/**
 	 * Where the focus goes when a list closes (a pick, Escape, its trigger) instead of the trigger, the new value
 	 * announced from the trigger (a composer's text; give it only off a touch screen, where focusing a text raises the
@@ -45,11 +48,26 @@ export type ModelPickerProps = {
 	 */
 	readonly returnFocus?: () => void;
 	/**
-	 * `"field"` (the default) in a form, `"ghost"` in a toolbar (the composer's footer). A ghost picker draws nothing
-	 * when no model is offered and nothing is chosen, and a choice no longer offered plainly: its host says why above
-	 * its field (`useModelNotice`).
+	 * `"field"` (the default) in a form, `"ghost"` in a toolbar (the composer's footer), `"rows"` in a settings list
+	 * (the picker is its rows: the caller places it in a `RowList`). With no model offered and nothing chosen, a
+	 * picker that can change the choice still opens, its list saying there are none, and a read-only ghost picker draws
+	 * nothing; a ghost picker shows a choice no longer offered plainly: its host says why above its field
+	 * (`useModelNotice`).
 	 */
 	readonly variant?: ModelPickerVariant;
+	/**
+	 * Where a list with no models offers "Add a model provider" (the add sheet there, narrowed to model providers);
+	 * without it that list only says there are none.
+	 */
+	readonly addProvidersAt?: WorkspaceId;
+	/** Receives the picker's handle while it can change the choice (to open its list from elsewhere). */
+	readonly ref?: ReactRef<ModelPickerHandle> | undefined;
+};
+
+/** What a placing view can do with a picker that can change the choice. */
+export type ModelPickerHandle = {
+	/** Opens the model's list, as a press of its trigger does (its popover). */
+	readonly open: () => void;
 };
 
 /**

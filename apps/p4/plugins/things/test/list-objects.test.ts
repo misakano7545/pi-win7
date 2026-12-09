@@ -13,6 +13,7 @@ import {
 	type Contract,
 	type Ctx,
 	BACKGROUND_CONTEXT as context,
+	InviteLinks,
 	Locate,
 	ManagedThingsList,
 	type P4Principal,
@@ -72,7 +73,7 @@ beforeEach(() => openWorld());
 afterEach(() => w.close(context));
 
 const plain = (parent: WorkspaceId, name: string) =>
-	store.makeWorkspace({ kind: ids.kind("p4.things.plain"), workspace: parent, name, input: {}, by: BY }, context);
+	store.makeWorkspace({ kind: ids.kind("pi.things.plain"), workspace: parent, name, input: {}, by: BY }, context);
 
 const board = (workspace: WorkspaceId, name: string, kind = Board.name) =>
 	store.make({ kind, workspace, name, input: {}, by: BY }, context);
@@ -243,18 +244,20 @@ describe("hidden things and the management listing", () => {
 		assert.deepEqual(await listings(dan.principal, team), { managed: [[open, true]], things: [open] });
 	});
 
-	it("gives a Hide holder a bare row of a thing from above, never of an override kind's", async () => {
+	it("gives a Hide holder a bare row of a thing from above, an override kind's too", async () => {
 		const team = await plain(pi, "Team");
 		const ann = await person("Ann", team);
 		const dan = await person("Dan", team, "participant");
-		// Kinds no person is let in on (ticks for agents only); the kit an override kind. A thing from above lets an
-		// Editor below in at Participant (rule (c)), so a person-facing kind would let both in.
+		// Kinds no person is let in on (ticks for agents only); the kit an override kind, which Hide hides with its kind
+		// from above (things-decisions 235). A thing from above lets an Editor below in at Participant (rule (c)), so a
+		// person-facing kind would let both in.
 		const tools = await board(pi, "tools", Tools.name);
 		const kit = await board(pi, "kit", Kit.name);
-		assert.deepEqual(await listings(ann.principal, team), { managed: [[tools, false]], things: [] });
+		const both = { managed: [[kit, false] as const, [tools, false] as const], things: [] };
+		assert.deepEqual(await listings(ann.principal, team), both);
 		// Hidden here: still Ann's to show again (her bare row, hidden), nobody else's.
 		await store.setSwitch({ workspace: team, item: { kind: "thing", thing: tools }, shown: false }, context);
-		assert.deepEqual(await listings(ann.principal, team), { managed: [[tools, false]], things: [] });
+		assert.deepEqual(await listings(ann.principal, team), both);
 		assert.deepEqual(await listings(dan.principal, team), { managed: [], things: [] });
 		// The kit's Share holder (the owner: Admin where it lives) has its bare row, below too.
 		const owner = await store.machineOwner({}, context);
@@ -1526,6 +1529,49 @@ describe("a workspace's links to a thing", () => {
 	});
 });
 
+// ERNDL-1607: a link's people are those it wrote rows for and those it made, each saying whether a revoke with
+// removePeople removes them from the Pi; a role given elsewhere asks the list again.
+describe("a link's people", () => {
+	it("lists the people it brought and made, whether a revoke removes them, live as roles elsewhere change", async () => {
+		const family = await plain(pi, "Family");
+		const other = await plain(pi, "Other");
+		const owner = await store.machineOwner({}, context);
+		const asOwner: P4Principal = { kind: "person", person: owner.person, name: owner.name };
+		const by = { kind: "person", person: owner.person } as const;
+		const { link, invite } = await store.createInvite(
+			{ workspace: family, role: "viewer", uses: "unlimited", by },
+			context,
+		);
+		const newcomer = async (name: string) => {
+			const redeemed = await store.redeemInvite({ link, name }, context);
+			assert.ok(redeemed.kind === "made");
+			return redeemed.person;
+		};
+		const mia = await newcomer("Mia");
+		const bo = await newcomer("Bo");
+		const ann = await person("Ann", other);
+		assert.equal((await store.redeemInvite({ link, person: ann.id }, context)).kind, "joined");
+		// Mario's case: the row the link wrote for Bo is gone (removed in Share): he is still the link's.
+		await store.unsetRole({ workspace: family, party: { kind: "person", person: bo } }, context);
+		await holding<LinkRow>(asOwner, InviteLinks, { workspace: family }, async (held, ctx) => {
+			const people = () =>
+				Object.fromEntries(
+					held
+						.rows()
+						.find((row) => row.invite === invite)!
+						.people.map(({ name, goes }) => [name, goes]),
+				);
+			assert.deepEqual(
+				people(),
+				{ Mia: true, Bo: true, Ann: false },
+				"its rows' people and those it made, each with goes",
+			);
+			await role(other, { kind: "person", person: mia }, "viewer");
+			await until(held.ref.list, () => people().Mia === false, within("Mia kept by a role elsewhere", ctx));
+		});
+	});
+});
+
 // ERNDL-1503 step 3, review round 1 (Astra 2, 5, 6, should 1; Opus S9): what Share reads of the World, by its rules.
 describe("Share's answers from the World", () => {
 	const ThingsAll = { kind: NO_KIND, from: "" } as const;
@@ -1699,7 +1745,7 @@ describe("Share's answers from the World, round 2", () => {
 		for (let i = 0; i < 24; i++) boards.push(await board(pi, `Board ${i}`));
 		const answers = t.mock.method(engine.rules, "thingAnswer");
 		const value = await store.invitePreview(
-			{ workspace: pi, target: boards[0], role: "viewer", agentsOn: ids.kind("p4.environments.machine") },
+			{ workspace: pi, target: boards[0], role: "viewer", agentsOn: ids.kind("pi.environments.machine") },
 			context,
 		);
 		assert.equal(value.things.length, 1);

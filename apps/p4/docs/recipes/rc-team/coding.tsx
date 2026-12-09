@@ -1,13 +1,12 @@
 // The team plugin in the coding app (its own registries, `/v1/web`): a "Teams" group in the rail listing the teams
 // right below the rail's root (held by its `Hold`, which the app's frame renders for the app's life, and drawn through
 // `RailRowView`, so each row opens and has the row menu); team rows' look (a group icon, and how many places they hold
-// as the row's line); a menu item on team rows opening the team's board; and a settings section over the message of the
-// day, a standard one (the sheet draws the one in effect with its kind's Settings part).
+// as the row's line); and a menu item on team rows opening the team's board. The message of the day needs nothing
+// here: a thing kind with a Settings part, it shows on a place's Settings face like any other.
 import type { ChildRow, WorkspaceId } from "@earendil-works/p4/v1";
 import {
 	type CodingRailRow,
 	type CodingRailSection,
-	type CodingSettingsSection,
 	GroupIcon,
 	navigate,
 	type RailAction,
@@ -19,7 +18,7 @@ import {
 	useWatch,
 	useWorkspace,
 } from "@earendil-works/p4/v1/web";
-import { BoardView, MotdKind, Team } from "./contract.ts";
+import { BoardView, Team } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { teamPlugin } from "./plugin.ts";
 
@@ -83,15 +82,4 @@ export const OPEN_BOARD: RailAction = {
 		navigate(
 			targetPath(row.path, { kind: "workspace", workspace: row.workspace }, { kind: "view", view: BoardView }),
 		),
-};
-
-/** The message of the day in the coding app's settings, at the root and the places below it. */
-export const MOTD_SECTION: CodingSettingsSection = {
-	id: teamPlugin.id("motd"),
-	title: messages.message("motdSection"),
-	description: messages.message("motdLine"),
-	order: 60,
-	levels: ["root", "place"],
-	type: "kind",
-	kind: MotdKind,
 };

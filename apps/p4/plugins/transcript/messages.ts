@@ -15,6 +15,8 @@ const DAY_IN_YEAR: Intl.DateTimeFormatOptions = { day: "numeric", month: "short"
 /** The transcript plugin's texts, by key. */
 export const messages = transcriptPlugin.messages({
 	en: {
+		// The plugin's title (its `pluginTitle`: the Plugins page, the add sheet's rows).
+		plugin: "Transcript",
 		sessionView: "Conversation",
 		denied: "You can't read this conversation.",
 		missing: "This conversation isn't here.",
@@ -35,6 +37,7 @@ export const messages = transcriptPlugin.messages({
 		stopped: "Stopped",
 		answerFailed: "The answer failed",
 		runFailed: "The run ended without an answer",
+		pickModel: "Pick a model",
 		used: (count: number) => (count === 1 ? "Used a tool" : `Used ${count} tools`),
 		failures: (count: number) => (count === 1 ? "1 failed" : `${count} failed`),
 		/** A summary's parts joined: "Ran 4 commands, edited 2 files". */

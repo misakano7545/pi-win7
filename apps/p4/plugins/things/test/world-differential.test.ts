@@ -7,7 +7,7 @@
 // World says: the rung there (`roleAt`), the answer on every thing and the workspace (rule (c)), whether each workspace
 // is on their paths to presence, and every list's rows read afresh (`ThingsList`, the management listing, each row
 // with the caller's ticks, `ShareList` on the workspace and on each thing, `Locate` of each thing, `InviteLinks`); and
-// the holds opened at the start (lists, `Locate`, `ThingPlace`, `RolePlaces`, `Gives`, descendants, paths) must hold
+// the holds opened at the start (lists, `Locate`, `ThingPlace`, `RolePlaces`, `Gives`, paths) must hold
 // what a fresh read says (`ThingPlace`'s and `RolePlaces`' the reference's). A mismatch fails with its seed and the
 // shortest sequence of writes found that still fails. Once every hold is let go, the World holds nothing for them: no
 // role memo, view, watch or path (the workspace memos of containers are kept by design, `world.ts`).
@@ -22,7 +22,6 @@ import {
 	type FollowObserver,
 	type GroupId,
 	isChordError,
-	type KindName,
 	type PersonId,
 	type Reference,
 	type SessionId,
@@ -44,7 +43,6 @@ import type { World as Engine } from "../world.ts";
 import { Board, Defaults, Guide, Kit, Login, TestArea, TestSession, Tools } from "./kinds.ts";
 import {
 	answersFrom,
-	descendantsFrom,
 	type Everything,
 	kindTicksOf,
 	type ListRow,
@@ -77,8 +75,8 @@ const MAKE_KINDS: MakeKinds = [
 	{ name: Kit.name, agents: true, override: true },
 	{ name: Tools.name, agents: true },
 	{ name: "test.seeded", make: make("editor"), agents: true },
-	{ name: "p4.things.pi", agents: true, workspace: { leaf: false } },
-	{ name: "p4.things.plain", make: make("editor"), agents: true, workspace: { leaf: false } },
+	{ name: "pi.things.pi", agents: true, workspace: { leaf: false } },
+	{ name: "pi.things.plain", make: make("editor"), agents: true, workspace: { leaf: false } },
 	{ name: "test.leaf", make: make("editor"), agents: true, workspace: { leaf: true } },
 	{ name: TestArea.name, make: make("editor"), agents: true, workspace: { leaf: false } },
 	{ name: TestSession.name, make: make("editor"), agents: true, workspace: { leaf: true } },
@@ -88,10 +86,7 @@ const MAKE_KINDS: MakeKinds = [
 const THING_KINDS = [Board.name, Board.name, Defaults.name, Guide.name, Kit.name];
 
 /** The workspace kinds the writes make. */
-const WORKSPACE_KINDS = [ids.kind("p4.things.plain"), TestArea.name, TestSession.name];
-
-/** The workspace kinds the descendants holds select. */
-const DESCENDANT_KINDS: readonly KindName[] = [ids.kind("p4.things.plain"), TestArea.name, TestSession.name];
+const WORKSPACE_KINDS = [ids.kind("pi.things.plain"), TestArea.name, TestSession.name];
 
 const ROLES: readonly (Role | "unset")[] = ["none", "viewer", "participant", "editor", "admin", "unset"];
 
@@ -667,7 +662,7 @@ async function compare(sequence: Sequence, holds: readonly Hold[]): Promise<Mism
 	return undefined;
 }
 
-/** Opens the holds a sequence keeps: each person's lists, `Locate`s, `Gives` and descendants at a few places. */
+/** Opens the holds a sequence keeps: each person's lists, `Locate`s, `Gives`, `ThingPlace`s and `RolePlaces`. */
 async function holdsOf(sequence: Sequence): Promise<Hold[]> {
 	const { engine, made, w } = sequence;
 	const holds: Hold[] = [];
@@ -770,21 +765,6 @@ async function holdsOf(sequence: Sequence): Promise<Hold[]> {
 				detach: attached.detach,
 			});
 		}
-		const descendants = (await engine.attachDescendants(
-			{
-				workspace: made.workspaces[0]!,
-				viewer: caller as Caller & { kind: "person" | "agent" },
-				kinds: DESCENDANT_KINDS,
-			},
-			latest(undefined).observer as never,
-		))!;
-		holds.push({
-			what: `descendants of Pi: ${JSON.stringify(caller)}`,
-			now: () => descendants.value.map((ref) => ("workspace" in ref ? ref.workspace : "")).sort(),
-			fresh: () =>
-				descendantsFrom(readEverything(w.path), made.workspaces[0]!, caller as RefCaller, DESCENDANT_KINDS),
-			detach: descendants.detach,
-		});
 	}
 	return holds;
 }

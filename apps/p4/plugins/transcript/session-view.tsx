@@ -1,7 +1,7 @@
-// The session's own view (`p4.transcript.session`, target §21): the main conversation's transcript above its composer,
-// no header. It opens where no app draws the session (`?view=p4.transcript.session`, a Super Admin tab, a session
-// outside Coding); inside the coding app the app draws its own frame from the same parts and the plugins'
-// `SessionParts`, which this view doesn't show (no header items, no side pane: `useSessionSide()` is `undefined` here).
+// The session's own view (`pi.transcript.session`, target §21): the main conversation's transcript above its composer,
+// no header. It opens where no app draws the session (`?view=pi.transcript.session`, a hosted view, a session outside
+// Coding); inside the coding app the app draws its own frame from the same parts and the plugins'
+// `SessionParts`, which this view doesn't show (no header items, no area: `useSessionSide()` is `undefined` here).
 // A reader who may write (Send) gets the composer and quotes an answer into it; one who may not gets neither, whichever
 // composer `Components` has (as the coding app's frame). What shows a session marks it read, never the transcript: the
 // view writes the reader's `ReadAt` with the newest answer the transcript reports shown (`onShown`), as target §20's
@@ -19,7 +19,7 @@ import {
 } from "@earendil-works/p4/v1";
 import { useAction, useHeld, useLive, type WorkspaceViewProps } from "@earendil-works/p4/v1/web";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type ComposerHandle, SessionComposer, Transcript } from "./contract.web.ts";
+import { SessionComposer, type SessionComposerHandle, Transcript } from "./contract.web.ts";
 import { markRead } from "./mark-read.ts";
 import styles from "./session-view.module.css";
 
@@ -36,7 +36,7 @@ export function SessionScreen(props: WorkspaceViewProps) {
 function SessionContents({ workspace }: WorkspaceViewProps) {
 	// The view of the session workspace kind: its workspace is a session.
 	const session = sessionOf(workspace);
-	const composer = useRef<ComposerHandle>(null);
+	const composer = useRef<SessionComposerHandle>(null);
 	// The same reference the transcript and the composer hold (`useHeld`): Send gives the composer, so the Quote.
 	const live = useLive(useHeld(AgentConversation, { session, conversation: MAIN_CONVERSATION }));
 	const writes = withTicks(live, "send") !== undefined;
@@ -54,6 +54,7 @@ function SessionContents({ workspace }: WorkspaceViewProps) {
 				conversation={MAIN_CONVERSATION}
 				onShown={onShown}
 				onQuote={writes ? (quote) => composer.current?.quote(quote) : undefined}
+				onPickModel={writes ? () => composer.current?.pickModel() : undefined}
 			/>
 			{/* Whichever composer `Components` has, only for a reader who may write: a swapped one gates nothing itself. */}
 			{writes ? <SessionComposer session={session} conversation={MAIN_CONVERSATION} ref={composer} /> : null}

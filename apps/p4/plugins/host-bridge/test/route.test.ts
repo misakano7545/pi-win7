@@ -78,13 +78,11 @@ describe("the page's route", { skip: BROWSER_SKIP }, () => {
 			await shell.posted(`m.kind === "ready"`);
 			await browser.evaluate(`__post({ kind: "navigate", version: 1, key: "/me?tab=1", entry: "push" })`);
 			await shell.posted(`m.kind === "route" && m.key === "/me?tab=1"`);
-			// The switcher's Home, a link the page follows itself (the base's listener).
-			await shell.frameWait(`document.querySelector("[data-switcher]") !== null`);
-			await shell.inFrame(`document.querySelector("[data-switcher]").click()`);
-			await shell.frameWait(`document.querySelector("[data-switcher-home]") !== null`);
-			await shell.inFrame(`document.querySelector("[data-switcher-home]").click()`);
+			// The switcher's π, Home, a link the page follows itself (the base's listener).
+			await shell.frameWait(`document.querySelector("[data-switcher-pi]") !== null`);
+			await shell.inFrame(`document.querySelector("[data-switcher-pi]").click()`);
 			// Home names its app in place (the home app, a fresh Pi's default): a replace before Back.
-			await shell.frameWait(`location.pathname + location.search === "/?app=p4.home.app"`);
+			await shell.frameWait(`location.pathname + location.search === "/?app=pi.home.app"`);
 			await shell.inFrame("history.back()");
 			await shell.frameWait(`location.search === "?tab=1"`);
 			// A later move's report comes after any second report of these.
@@ -97,7 +95,7 @@ describe("the page's route", { skip: BROWSER_SKIP }, () => {
 				"/me replace",
 				"/me?tab=1 push",
 				"/ push",
-				"/?app=p4.home.app replace",
+				"/?app=pi.home.app replace",
 				"/me?tab=1 replace",
 				"/me?tab=2 push",
 			]);

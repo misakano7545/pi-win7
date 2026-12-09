@@ -1,4 +1,4 @@
-// The native filesystem implementation of the built-in `p4.secrets.file` kind: key generation, storage,
+// The native filesystem implementation of the built-in `pi.secrets.file` kind: key generation, storage,
 // validation and retrieval. Secret values and ciphertext never enter the file vault. This implementation relies on
 // POSIX filesystem protections; Windows needs equivalent ACL or native key protection.
 
@@ -10,7 +10,7 @@ import type { Context, ThingId } from "@earendil-works/p4/v1";
 import { SECRET_KEY_BYTES, sanitizeVaultError, secretError } from "./vault-backends.ts";
 
 /** The built-in file key custodian, which returns fresh key buffers and keeps no in-memory cache. */
-export class FileVaultCustodian {
+export class FileVaults {
 	readonly #dataDir: () => string;
 
 	constructor(dataDir: () => string) {
@@ -30,7 +30,7 @@ export class FileVaultCustodian {
 	}
 }
 
-/** Durably provisions a new vault's key and returns its fingerprint before the vault Thing is committed. */
+/** Durably provisions a vault's key if absent and returns its fingerprint. */
 export async function provisionFileVaultKey(dataDir: string, vault: ThingId): Promise<string> {
 	try {
 		const path = fileVaultKeyPath(dataDir, vault);

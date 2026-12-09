@@ -46,7 +46,7 @@ describe("a kind's parts on the page", { skip: BROWSER_SKIP }, () => {
 			await browser.wait(writes);
 			await w.probe("part", { t: plans, part: "Settings", readOnly: "" });
 			await browser.wait(`${shown} && !(${writes})`);
-			await part(plans, "p4.notes.notes");
+			await part(plans, "pi.notes.notes");
 			await browser.wait(shown);
 			await part(plans, "notes.other");
 			assert.equal(await browser.evaluate(shown), false, "a part the kind doesn't have");
@@ -58,12 +58,12 @@ describe("a kind's parts on the page", { skip: BROWSER_SKIP }, () => {
 			await part(ledger, "Settings");
 			assert.equal(await browser.evaluate(shown), false, "a bare row has no part");
 			await w.probe("make", { kind: ids.kind("p4-test-lists-probe.poster") });
-			// The make form renders the sheet's name field first and its submit labelled as given.
-			await browser.wait(`document.querySelector("[data-make] [data-make-name]") !== null`);
-			assert.equal(await browser.evaluate(`document.querySelector("[data-poster-make]").textContent`), "Make");
+			// The kind's make form alone (the frame around it is the add sheet's); its state reaches `onState`.
+			await browser.wait(`document.querySelector("[data-make] [data-poster-make]") !== null`);
+			assert.equal(await browser.evaluate(`document.querySelector("[data-poster-make]").textContent`), "Title");
 			await browser.click("[data-poster-make]");
 			await browser.wait(`document.querySelector("[data-ready]").textContent === '{"title":"made"}'`);
-			await w.probe("make", { kind: ids.kind("p4.notes.notes") });
+			await w.probe("make", { kind: ids.kind("pi.notes.notes") });
 			await browser.wait(`document.querySelector("[data-make]") !== null`);
 			assert.equal(await browser.evaluate(`document.querySelector("[data-make]").children.length`), 1, "no step");
 			assert.deepEqual(browser.errors, []);

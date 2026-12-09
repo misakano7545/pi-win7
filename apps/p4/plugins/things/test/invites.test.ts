@@ -6,7 +6,8 @@
 // `unlimited` serves many. Making checks the group's manager and subtree, and Admin on a target thing; redeeming checks
 // again (the maker's Share, the group manager, expiry, the workspace) and writes nothing when refused, naming its
 // reason (an expired link stays until the sweep, saying so). `revokeInvite` ends a link at once, `removePeople` takes
-// the rows it wrote. Expired links are swept, a bounded batch per new link; a source's cleanup takes the links it made,
+// the rows it wrote and removes the persons the link made whom nothing else names, their sign-ins ended (a person who
+// came through it but existed before, or one someone else gave a role, stays). Expired links are swept, a bounded batch per new link; a source's cleanup takes the links it made,
 // a removed workspace's go with it. The inviter's note is optional; a newcomer names themself: without a name the link
 // is only checked and answers that it asks (with the note), nothing written; with one, the person is made with that
 // name (1 to 200 characters), never the note.
@@ -30,16 +31,20 @@ import type { Party, Source } from "../contract.ts";
 import type { Role } from "../rungs.ts";
 import { NO_PARENT } from "../tables.ts";
 import { Workspace } from "../workspace.ts";
-import { THINGS, type World, world } from "./world.ts";
+import { signOutsStub, THINGS, type World, world } from "./world.ts";
 
 const BY: Source = { kind: "plugin", plugin: ids.plugin("test.maker") };
 
 let w: World;
 let store: Reference<typeof ThingsStore>;
 let pi: WorkspaceId;
+/** The persons whose sign-ins the store ended, in order (`SignOuts`). */
+let ended: string[];
 
 beforeEach(async () => {
-	w = await world(context);
+	const stub = signOutsStub();
+	ended = stub.ended;
+	w = await world(context, [stub.plugin]);
 	store = await w.host.get(ThingsStore, {}, context);
 	pi = (await store.workspaces.children.page({ parent: NO_PARENT }, 1, context)).items[0]!.workspace;
 });
@@ -48,7 +53,7 @@ afterEach(() => w.close(context));
 
 /** A plain workspace under `parent`. */
 const plain = (name: string, parent = pi) =>
-	store.makeWorkspace({ kind: ids.kind("p4.things.plain"), workspace: parent, name, input: {}, by: BY }, context);
+	store.makeWorkspace({ kind: ids.kind("pi.things.plain"), workspace: parent, name, input: {}, by: BY }, context);
 
 /** A person with `role` in `workspace` (by the test plugin); their principal and party. */
 async function person(
@@ -185,7 +190,7 @@ describe("redeeming a link", () => {
 		const row = w.rows("roles").find((r) => r.partyKey === `person/${made.person}`)!;
 		assert.deepEqual(JSON.parse(String(row.by)), { kind: "person", person: anna.id });
 		const leo = w.rows("persons").find((r) => r.person === made.person)!;
-		assert.equal(leo.madeByKey, `person/${anna.id}`, "its maker kept as history");
+		assert.equal(leo.madeByKey, `invite/${invite}`, "made by the link (a revoke taking its people out removes them)");
 		assert.deepEqual(
 			await store.redeemInvite({ link, name: "Leonardo" }, context),
 			made,
@@ -382,6 +387,74 @@ describe("revoking a link", () => {
 	});
 });
 
+describe("revoking a link: the people it made", () => {
+	// ERNDL-1607 (Mario: "when i revoke an invite ... the users aren't offered to be removed"): the Decided rule.
+	it("with removePeople removes the newcomers nothing else names, their sign-ins ended; others stay", async () => {
+		const { ws, anna } = await family();
+		const other = await plain("Other");
+		const ann = await person("Ann", other);
+		const made = await asManager(anna.principal, ws, (ref, ctx) =>
+			ref.invite!({ role: "viewer", uses: "unlimited" }, ctx),
+		);
+		const link = linkOf(made.url);
+		const newcomer = async (name: string) => {
+			const redeemed = await store.redeemInvite({ link, name }, context);
+			assert.ok(redeemed.kind === "made");
+			return redeemed.person;
+		};
+		const mia = await newcomer("Mia");
+		const bo = await newcomer("Bo");
+		// Bo has a role someone else gave him: it keeps him.
+		await roleOf(other, { kind: "person", person: bo }, "viewer");
+		assert.equal((await store.redeemInvite({ link, person: ids.person(ann.id) }, context)).kind, "joined");
+		const persons = () => new Set(w.rows("persons").map((row) => String(row.person)));
+		await asManager(anna.principal, ws, (ref, ctx) =>
+			ref.revokeInvite!({ invite: made.invite, removePeople: true }, ctx),
+		);
+		const left = persons();
+		assert.deepEqual(
+			[left.has(mia), left.has(bo), left.has(ann.id)],
+			[false, true, true],
+			"Mia goes; Bo (a role elsewhere) and Ann (a person before) stay",
+		);
+		assert.deepEqual(
+			rowsAt(ws).filter((row) => row.includes(`invite/${made.invite}`)),
+			[],
+			"the link's rows go",
+		);
+		await eventually(
+			() => ended,
+			(gone) => gone.includes(mia),
+		);
+		assert.deepEqual(ended, [mia], "only Mia signed out");
+	});
+
+	it("removes a one-use link's newcomer mid-sign-in; their spend is then lost", async () => {
+		const { ws, anna } = await family();
+		const made = await asManager(anna.principal, ws, (ref, ctx) => ref.invite!({ role: "viewer" }, ctx));
+		const link = linkOf(made.url);
+		const redeemed = await store.redeemInvite({ link, name: "Kim" }, context);
+		assert.ok(redeemed.kind === "made");
+		await asManager(anna.principal, ws, (ref, ctx) =>
+			ref.revokeInvite!({ invite: made.invite, removePeople: true }, ctx),
+		);
+		assert.ok(!w.rows("persons").some((row) => row.person === redeemed.person));
+		assert.equal((await store.spendInvite({ link, person: redeemed.person }, context)).kind, "lost");
+	});
+
+	it("without removePeople removes nobody", async () => {
+		const { ws, anna } = await family();
+		const made = await asManager(anna.principal, ws, (ref, ctx) => ref.invite!({ role: "viewer", uses: 3 }, ctx));
+		const redeemed = await store.redeemInvite({ link: linkOf(made.url), name: "Kim" }, context);
+		assert.ok(redeemed.kind === "made");
+		await asManager(anna.principal, ws, (ref, ctx) =>
+			ref.revokeInvite!({ invite: made.invite, removePeople: false }, ctx),
+		);
+		assert.ok(w.rows("persons").some((row) => row.person === redeemed.person));
+		assert.deepEqual(ended, []);
+	});
+});
+
 describe("the newcomer names themself", () => {
 	it("a link needs no note; one made with a note keeps it", async () => {
 		const { ws, anna } = await family();
@@ -511,7 +584,7 @@ describe("a redemption does all the link says, or nothing (round 1)", () => {
 		);
 		// The group's row gone without its cleanup (a hand-edited store): the link must still not lose its group.
 		const database = new DatabaseSync(w.path);
-		database.prepare(`DELETE FROM "p4.things.store:p4.things.groups" WHERE "group" = ?`).run(team);
+		database.prepare(`DELETE FROM "pi.things.store:pi.things.groups" WHERE "group" = ?`).run(team);
 		database.close();
 		// The store reloaded: its caches read the edited table.
 		await w.reload(THINGS.name, context);
@@ -536,7 +609,7 @@ describe("a redemption does all the link says, or nothing (round 1)", () => {
 		const managedBy = { kind: "workspace", workspace: club };
 		const database = new DatabaseSync(w.path);
 		database
-			.prepare(`UPDATE "p4.things.store:p4.things.groups" SET managedBy = ?, managedByKey = ? WHERE "group" = ?`)
+			.prepare(`UPDATE "pi.things.store:pi.things.groups" SET managedBy = ?, managedByKey = ? WHERE "group" = ?`)
 			.run(JSON.stringify(managedBy), `workspace/${club}`, team);
 		database.close();
 		await w.reload(THINGS.name, context);

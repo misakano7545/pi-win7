@@ -50,10 +50,10 @@ export const WORKSPACE_KIND: KindName = thingsPlugin.kindName("workspace");
 /** No kind: what names none where a kind name is asked (no interface implemented, a filter of every kind). */
 export const NO_KIND = "" as KindName;
 
-/** A person's page (`p4.things.person`): the token other plugins name it by. */
+/** A person's page (`pi.things.person`): the token other plugins name it by. */
 export const PersonView = thingsPlugin.view("person");
 
-/** A group's page (`p4.things.group`): the token other plugins name it by. */
+/** A group's page (`pi.things.group`): the token other plugins name it by. */
 export const GroupView = thingsPlugin.view("group");
 
 /** Whom a tick is for: a session's agents, people, or both (a person's rung gives it, an agents' rung, either). */
@@ -304,6 +304,9 @@ export function partyOf(key: PartyKey): Party {
 /** The beginning of every invite link's source key (`sourceKey`'s `invite/<invite>`): what a prefix query reads. */
 export const INVITE_KEY_PREFIX = "invite/";
 
+/** The beginning of the system's source keys (`system/<as>`). */
+export const SYSTEM_KEY_PREFIX = "system/";
+
 /**
  * The key of `source`; a thing's, a provider's and a plugin's are the same texts as `managedByKey` makes (a source's
  * cleanup finds the groups it manages by it).
@@ -328,7 +331,7 @@ function sourceText(source: Source): string {
 		case "invite":
 			return `${INVITE_KEY_PREFIX}${source.invite}`;
 		case "system":
-			return `system/${source.as}`;
+			return `${SYSTEM_KEY_PREFIX}${source.as}`;
 		case "manual":
 			return "manual";
 	}

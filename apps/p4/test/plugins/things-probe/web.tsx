@@ -1,16 +1,16 @@
 // The things components' probe page (`plugins/things/test/*-view tests`): the page's one slot showing one component as
 // written, chosen by the address's `?probe=` (`settings`, `settings-thing`, `settings-part-read-only` (thing `t`'s
-// Settings part shown read-only, as a level's screen shows a thing from above), `what`, `who`, `add`, `add-override`
-// (AddThing opened on the make form of `?kind=`, overriding thing `t`: Override here), `add-and-open` (its `onAdded`
-// navigating to the thing made), `add-start` (on the make form of `?start=`, overriding `?overrides=`), `new`,
-// `new-icon` and `new-opens` ("+ New" as a button, as a row's "+", and opening what it made), `manage-what`,
-// `manage-share`, `two-dialogs` (What is here's Manage and Add, each behind its own button), `who-may-cards` (Who may
-// of `t` with `layout="cards"`, in a slot 300 px wide), `from` (of `?from=`, a workspace's id, none for here),
-// `button`, `person` and `group` (the person or group views of `p` or `g` hosted, by the view order as a host's tab
-// shows them; `openTarget` from inside shows that target there instead, as a host's tabs do), `person-details` (of
-// `p`)) on workspace `w` (thing `t`, `of=notes` or `of=providers` where it narrows); a dialog's close and add are shown
-// (`[data-closed]`, `[data-added]`); `window.titleReads` counts the host's reads of the plugins' titles registry (one
-// per subscriber: what a list of people reads it with). Test code: plain elements around the components.
+// Settings part shown read-only, as a level's screen shows a thing from above), `share`, `add` (AddThing open, narrowed
+// by `of`), `add-closed` and `add-opens` (AddThing behind its button, `[data-open-dialog="add"]`, the second with
+// `opens`), `add-override` (AddThing opened on the make form of `?kind=`, overriding thing `t`: Override here),
+// `add-and-open` (its `onAdded` navigating to the thing made), `add-start` (on the make form of `?start=`, overriding
+// `?overrides=`), `manage-share`, `two-dialogs` (Share's Manage and Add, each behind its own button), `share-thing`,
+// `from` (of `?from=`, a workspace's id, none for here), `person` and `group` (the person or group views of `p` or `g`
+// hosted, by the view order as a host's tab shows them; `openTarget` from inside shows that target there instead, as a
+// host's tabs do), `person-details` (of `p`)) on workspace `w` (thing `t`, `of=notes` or `of=providers` where it
+// narrows); a dialog's close and add are shown (`[data-closed]`, `[data-added]`); `window.titleReads` counts the host's
+// reads of the plugins' titles registry (one per subscriber: what a list of people reads it with). Test code: plain
+// elements around the components.
 
 import {
 	defineFacet,
@@ -29,19 +29,16 @@ import {
 	FromLabel,
 	HostedView,
 	ManageDialog,
-	NewButton,
 	navigate,
 	PageRoot,
 	PersonDetails,
 	Settings,
-	SettingsButton,
 	Share,
 	type Target,
 	ThingPart,
 	useHost,
 	useRoute,
 	ViewHostProvider,
-	WhatIsHere,
 } from "@earendil-works/p4/v1/web";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -100,7 +97,7 @@ function countTitleReads(host: ReturnType<typeof useHost>): void {
 	counted.titleReads = 0;
 	const read = host.registry.bind(host);
 	host.registry = ((registry, ctx) => {
-		if (registry.name === "p4.things.plugin-titles") counted.titleReads = (counted.titleReads ?? 0) + 1;
+		if (registry.name === "pi.things.plugin-titles") counted.titleReads = (counted.titleReads ?? 0) + 1;
 		return read(registry, ctx);
 	}) as typeof host.registry;
 }
@@ -130,8 +127,6 @@ function Probe({
 			return <Settings target={{ kind: "thing", workspace: w, thing: t }} />;
 		case "settings-part-read-only":
 			return <ThingPart part="Settings" readOnly thing={t} workspace={w} />;
-		case "what":
-			return <WhatIsHere kind={of} workspace={w} />;
 		case "share":
 			return <Share workspace={w} />;
 		case "add-and-open":
@@ -164,6 +159,35 @@ function Probe({
 					)}
 				/>
 			);
+		case "add-closed":
+			return (
+				<Dialog
+					closed
+					name="add"
+					render={(close, added) => (
+						<AddThing
+							onAdded={(made) => added(made.kind === "thing" ? made.thing : made.workspace)}
+							onClose={close}
+							workspace={w}
+						/>
+					)}
+				/>
+			);
+		case "add-opens":
+			return (
+				<Dialog
+					closed
+					name="add"
+					render={(close, added) => (
+						<AddThing
+							onAdded={(made) => added(made.kind === "thing" ? made.thing : made.workspace)}
+							onClose={close}
+							opens
+							workspace={w}
+						/>
+					)}
+				/>
+			);
 		case "add-override":
 			return (
 				<Dialog
@@ -190,20 +214,10 @@ function Probe({
 					)}
 				/>
 			);
-		case "new":
-		case "new-icon":
-		case "new-opens":
-			return <New look={probe === "new-icon" ? "icon" : "button"} opens={probe === "new-opens"} w={w} />;
-		case "manage-what":
-			return <Dialog render={(close) => <ManageDialog onClose={close} part="what" workspace={w} />} />;
 		case "two-dialogs":
 			return (
 				<>
-					<Dialog
-						closed
-						name="manage"
-						render={(close) => <ManageDialog onClose={close} part="what" workspace={w} />}
-					/>
+					<Dialog closed name="manage" render={(close) => <ManageDialog onClose={close} workspace={w} />} />
 					<Dialog
 						closed
 						name="add"
@@ -221,17 +235,13 @@ function Probe({
 			// No `t`: the workspace's own Share.
 			return (
 				<Dialog
-					render={(close) => (
-						<ManageDialog onClose={close} part="share" workspace={w} {...(t === "" ? {} : { thing: t })} />
-					)}
+					render={(close) => <ManageDialog onClose={close} workspace={w} {...(t === "" ? {} : { thing: t })} />}
 				/>
 			);
 		case "share-thing":
 			return <Share thing={t} workspace={w} />;
 		case "from":
 			return <FromLabel from={from} />;
-		case "button":
-			return <SettingsButton workspace={w} />;
 		case "person":
 			return <Tab target={{ kind: "person", workspace: w, person: party.p }} />;
 		case "group":
@@ -243,36 +253,12 @@ function Probe({
 	}
 }
 
-/** "+ New" at `w` in `look`, what it made shown (`[data-added]`). */
-function New({
-	w,
-	look,
-	opens,
-}: {
-	readonly w: WorkspaceId;
-	readonly look: "button" | "icon";
-	readonly opens: boolean;
-}) {
-	const [added, setAdded] = useState("");
-	return (
-		<>
-			<NewButton
-				look={look}
-				onAdded={(made) => setAdded(made.kind === "thing" ? made.thing : made.workspace)}
-				opens={opens}
-				workspace={w}
-			/>
-			<p data-added="">{added}</p>
-		</>
-	);
-}
-
 /** A person's or group's view hosted as a host's tab: a target opened inside replaces it (`[data-tab]`: its kind). */
 function Tab({ target }: { readonly target: Target }) {
 	const [shown, setShown] = useState<Target>(target);
 	const host = useMemo(() => ({ openTarget: (next: Target) => setShown(next) }), []);
 	const view = (
-		shown.kind === "person" ? "p4.things.person" : shown.kind === "group" ? "p4.things.group" : ""
+		shown.kind === "person" ? "pi.things.person" : shown.kind === "group" ? "pi.things.group" : ""
 	) as ViewId;
 	return (
 		<ViewHostProvider value={host}>

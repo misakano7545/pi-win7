@@ -1,4 +1,4 @@
-// The texts of the things plugin's page components (Settings, What is here, Share, Add, Invite, Move): the
+// The texts of the things plugin's page components (Settings, Share, Add, Invite, Move): the
 // plugin's own catalog, apart from the base's `messages.ts` (which `/v1` re-exports), so a live apply of the things
 // plugin changes them with the components.
 
@@ -9,20 +9,20 @@ import type { Rung } from "./rungs.ts";
 /** How `linkUntil` shows a link's expiry: one options object, so Chord keeps one formatter per reader's language. */
 const UNTIL: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
 
+/** How a link's later expiry shows in its row: "15 Dec". */
+const DAY_MONTH: Intl.DateTimeFormatOptions = { day: "numeric", month: "short" };
+
 /** The page components' messages, by key. */
 export const page = thingsPlugin.messages(
 	{
 		en: {
 			general: "General",
-			whatIsHere: "What is here",
 			name: "Name",
 			rename: "Rename",
 			opensWith: "Opens with",
 			opensWithDefault: "Its default view",
 			// Opens with's default where an Opens with above names an app (it holds below), and its two groups.
 			opensWithAbove: (app: string) => `As above: ${app}`,
-			opensWithViews: "Views",
-			opensWithApps: "Apps",
 			settings: "Settings",
 			settingsOf: (name: string) => `Settings of ${name}`,
 			archive: "Archive",
@@ -30,54 +30,57 @@ export const page = thingsPlugin.messages(
 			fromNamed: (name: string) => `from ${name}`,
 			fromAbove: "from above",
 			showsThings: "Show things from above",
+			showsThingsLine: (place: string) => `Off: nothing from ${place} shows here.`,
+			// A workspace's Settings face (`workspace-settings.tsx`).
+			hereHeading: "Here",
+			sharePeople: "People and agents",
+			searchPeople: "Search people and agents",
+			fromHeading: (place: string) => `From ${place}`,
+			newHere: "New here",
+			hiddenHere: (count: number) => `Hidden here (${count})`,
+			showHere: "Show",
+			thisPi: "This Pi",
+			ownersOnly: "owners only",
+			startApp: "Start app",
+			startAppLine: "What everyone sees at this Pi's address",
+			searchKind: (kind: string) => `Search ${kind}`,
+			noneFoundHere: "Nothing matches.",
+			topFixed: "The top of this Pi: it can't be moved or archived.",
 			hidden: "Hidden",
-			shownHere: "Shown here",
 			// A fixed thing's lock (target §8, "Things a workspace is made with"), and its Settings' line when its
 			// workspace kind words none.
 			fixed: "Part of its workspace",
 			fixedLine: "Part of this workspace: it can't be removed or moved.",
 			notAvailable: "Not available",
+			// An app drawing a place it can't show (`app-cannot-show.tsx`): its line and the ways on.
+			appCannotShow: (app: string, place: string) => `${app} can't show ${place}.`,
+			openDefault: "Open with its default",
+			orOpenIn: "Or open it in:",
 			more: "More",
 			newIn: (name: string) => `New in ${name}`,
 			// "+ New" (target §18): its button, the add sheet's parts, an override kind's row.
 			newThing: "New",
 			recommendedHere: "Recommended here",
-			moreKinds: "More…",
 			places: "Places",
 			things: "Things",
 			overrideOffer: (title: string) => `${title} · Override here`,
 			make: "Make",
+			nameMissing: "Give it a name.",
 			// The make step's back control to the list of kinds, and a kind this reader may not make here.
 			allKinds: "All kinds",
 			notOffered: "You may not make this here.",
 			// A make form's Private choice (`private-choice.tsx`) and a plain workspace's starter things (`plain-make.tsx`).
 			privateChoice: "Private",
-			privateChoiceHint: "People from above don't see it: only you, and whoever you share it with.",
+			privateChoiceHint: "Only you and people you add see it.",
 			startWith: "Start with",
 			search: "Search",
-			nothingHere: "Nothing here yet.",
-			// What is here's parts (`what-is-here.tsx`): Here, Applies here (override kinds), "<Kind> here" (one per
-			// place), From above; a thing's disclosure and its Remove; Override here, Use the one above again and its
-			// confirm naming what applies after.
-			hereTitle: "Here",
-			appliesHereTitle: "Applies here",
+			// A place's things from above and an override's words.
 			fromAboveTitle: "From above",
-			thingSettings: (name: string) => `Settings of ${name}`,
 			removeThing: "Remove",
-			confirmRemove: (name: string) => `Remove ${name}? This deletes it.`,
 			noneApplies: "None applies here.",
-			noneAppliesHidden: "None applies here (things from above are hidden here).",
 			overrideHere: "Override here",
 			makeOneHere: "Make one here",
-			useAboveAgain: "Use the one above again",
-			confirmUseAbove: (kind: string, place: string) =>
-				`Remove the ${kind} here? This place uses those of ${place} again.`,
-			confirmUseAboveHidden: (kind: string) =>
-				`Remove the ${kind} here? None applies here then (things from above are hidden here).`,
-			confirmUseAboveNone: (kind: string) => `Remove the ${kind} here? None applies then.`,
-			kindHere: (kind: string) => `${kind} here`,
 			addOneHere: "Add one here",
-			noneHere: "None here.",
 			nothingToAdd: "Nothing to add here.",
 			remove: "Remove from here",
 			removeFromThing: "Remove from this thing",
@@ -91,40 +94,38 @@ export const page = thingsPlugin.messages(
 			roleEditor: "Editor",
 			roleAdmin: "Admin",
 			and: " and ",
-			failed: (why: string) => `That didn't work: ${why}`,
 			party: "Who",
 			inviteTitle: (name: string) => `Invite to ${name}`,
-			inviteNote: "Note (optional)",
-			inviteNoteHint: "Only for you, such as “for Leo”. They choose their own name when they join.",
+			inviteNoteLabel: "Note",
+			inviteNotePlaceholder: "for Leo",
+			inviteNoteLine: "Only for you; they choose their own name.",
 			usesOne: "One use",
 			expiresIn: "Valid for",
 			days: (count: number) => (count === 1 ? "1 day" : `${count} days`),
 			inviteGroup: "Also into a group",
-			noGroup: "No group",
-			makeLink: "Make the link",
+			groupNone: "None",
+			createLink: "Create link",
+			inviteLinkOnce: "Copy it now: the link shows only this once.",
 			inviteLink: "The invite link",
 			inviteLinkFor: (note: string) => `The invite link (${note})`,
 			copy: "Copy",
 			// Share (target §11, §18): its people, role menus, Why?, Add people, the links, Private.
 			share: "Share",
 			shareOf: (name: string) => `Share ${name}`,
-			colName: "Name",
-			colRole: "Role",
-			colFrom: "Set",
 			addPeople: "Add people",
 			addPeoplePeople: "People and groups",
 			addPeopleAgents: "Agents",
-			addPeopleFind: "Find",
+			addPeopleFind: "Find people and groups",
+			addAgentsFind: "Find agents",
+			addPeopleAmong: "Who",
 			addPeopleRole: "Their role",
-			addPeopleChosen: (name: string) => `Adding ${name}`,
+			addPeopleMissing: "Pick someone first.",
 			addPeopleGo: "Add",
 			addAgentPrivate: (name: string) =>
 				`${name} becomes Private: people who reach it from above, but Admins, no longer see it.`,
 			inviteLinkOpen: "Invite link",
 			roleOf: (name: string) => `Role of ${name}`,
-			moreRoles: "More roles",
 			useInherited: (role: string, from: string) => `Use inherited (${role} ${from})`,
-			why: "Why?",
 			whyLine: (role: string, where: string, by: string) => `${role}, set ${where} by ${by}`,
 			whyLinkLine: (role: string, where: string, maker: string) =>
 				`${role}, set ${where} through an invite link from ${maker}`,
@@ -144,26 +145,112 @@ export const page = thingsPlugin.messages(
 			privateNobody: "Nobody stops coming in.",
 			privateAdmins: "Admins from above still come in.",
 			privateGo: "Make private",
-			links: "Invite links",
-			noLinks: "No open invite links.",
-			linkNoNote: "No note",
+			// Share's open invite links and a link's sheet (`link-rows.tsx`).
+			openLinks: "Open invite links",
 			linkThisPlace: "this place",
-			linkFor: (rung: string, target: string) => `${rung} on ${target}`,
-			linkUses: (used: number, uses: number) => `${used} of ${uses} used`,
-			linkUsesUnlimited: (used: number) => `${used} used, no limit`,
-			linkUntil: (at: number) => `until ${formatTime(at, UNTIL)}`,
-			linkGroup: (name: string) => `into ${name}`,
-			linkBy: (name: string) => `made by ${name}`,
-			linkPeople: "Came through it:",
+			linkUsed: (used: number, uses: number) => `${used} of ${uses}`,
+			linkUnlimited: "unlimited",
+			linkUsedUnlimited: (used: number) => `${used} of unlimited`,
+			linkExpiresHours: (hours: number) => (hours === 1 ? "expires within the hour" : `expires in ${hours} hours`),
+			linkExpiresTomorrow: "expires tomorrow",
+			linkExpiresDays: (days: number) => `expires in ${days} days`,
+			linkExpiresOn: (at: number) => `expires ${formatTime(at, DAY_MONTH)}`,
+			linkSheetLine: (target: string) => `Invite link · ${target}`,
+			linkPointsTo: "Points to",
+			linkExpires: "Expires",
+			linkExpiresAt: (at: number) => formatTime(at, UNTIL),
+			linkMadeBy: "Made by",
+			linkJoins: "Joins group",
+			linkCame: "Came through it",
+			linkShownOnce: "The link itself was shown once, when it was made.",
 			revoke: "Revoke",
-			revokeTitle: (note: string) => `Revoke ${note}?`,
-			revokeText: "The link stops working at once, also for someone signing in with it now.",
+			revokeOpen: "Revoke…",
+			revokeTitle: (name: string) => `Revoke “${name}”?`,
+			revokeText: "Nobody can use it any more.",
 			revokePeople: (count: number) =>
 				count === 1
-					? "Also remove the person who came through it? The role and group membership the link gave go; they stay a person here."
-					: `Also remove the ${count} people who came through it? The roles and group memberships the link gave go; they stay persons here.`,
-			revokeAndRemove: "Revoke and remove them",
-			revokeOnly: "Revoke only",
+					? "Also remove the person who came through it?"
+					: `Also remove the ${count} people who came through it?`,
+			revokePeopleLine: (names: string) => `${names} lose the role the link gave.`,
+			revokePeopleGroupLine: (names: string, group: string) =>
+				`${names} lose the role and the ${group} membership the link gave.`,
+			revokeGoesLine: (names: string, count: number) =>
+				`${names} came in only through this link and ${count === 1 ? "is" : "are"} removed from this Pi, ${count === 1 ? "their" : "with their"} sign-ins ended.`,
+			// A row's sheet on a place's Settings face (`thing-row-sheet.tsx`, `share-rows.tsx`).
+			open: "Open",
+			hideHere: "Hide here",
+			kindLivesIn: (kind: string, place: string) => `${kind} · lives in ${place}`,
+			livesIn: (place: string) => `lives in ${place}`,
+			deleteTitle: (name: string) => `Delete “${name}”?`,
+			deleteOpen: "Delete…",
+			deletePlaceText:
+				"It goes with everything in it: the places and sessions below, and every thing living there, including ones you can't see. This can't be undone.",
+			deleteNote: "Delete removes it for everyone, everywhere.",
+			hideNote: (place: string) => `Hide here hides it at this place and below; it stays in ${place}.`,
+			hiddenOverride: "Hidden here: none of these apply here and below.",
+			hiddenHereLine: (place: string) => `Things from above hidden in ${place} and below`,
+			showNote: "Show brings it back here and below.",
+			// A party's sheet in Share (`share-rows.tsx`).
+			openPage: (name: string) => `Open ${name}'s page`,
+			roleLabel: "Role",
+			roleIn: (role: string, place: string) => `${role} in ${place}`,
+			notHere: "Not here",
+			removeNote: (name: string) =>
+				`Removes the role here; ${name} stays in the Pi, with whatever they have elsewhere.`,
+			removeThingNote: (name: string) => `Removes the role on this thing; ${name} keeps what they have elsewhere.`,
+			notHereNote: (name: string, place: string, from: string) =>
+				`${name} stops coming in to ${place} and keeps ${from}.`,
+			ownerNote: "Owners reach every place.",
+			// This Pi's overviews for its owners (`pi-overviews.tsx`).
+			allGroups: "All groups",
+			allGroupsLine: "Every group in this Pi, with the place that manages it",
+			noGroupsYet: "No groups yet. A place's Share makes one.",
+			managedByOwnersShort: "the owners",
+			allLinks: "All invite links",
+			allLinksLine: "Every open invite link in this Pi, by place",
+			noLinksYet: "No open invite links.",
+			allPeople: "All people",
+			allPeopleLine: "Everyone in this Pi, with where they have a role",
+			noPeopleYet: "Nobody but the owners yet.",
+			noRoles: "No roles",
+			rolesCount: (role: string, count: number) => (count === 1 ? `${role}` : `${role} · +${count - 1}`),
+			signInsLine: (count: number, at: number) =>
+				`${count === 1 ? "1 sign-in" : `${count} sign-ins`} · last used ${formatTime(at, UNTIL)}`,
+			signInsCount: (count: number) => (count === 1 ? "1 sign-in" : `${count} sign-ins`),
+			signIns: "Sign-ins",
+			noSignIns: "Not signed in",
+			personSheetLine: (what: string) => `Person · ${what}`,
+			roles: "Roles",
+			roleNone: "Kept out",
+			roleOnThing: (place: string, thing: string) => `${thing} in ${place}`,
+			removeFromPlace: (name: string, place: string) => `Remove ${name} from ${place}?`,
+			removeFromPlaceText: (name: string) =>
+				`Removes the role there; ${name} stays in this Pi with whatever they have elsewhere.`,
+			endSignIns: "End sign-ins",
+			endSignInsTitle: (name: string) => `End ${name}'s sign-ins?`,
+			endSignInsText: (name: string) =>
+				`Every device signed in as ${name} is signed out at once. They stay in this Pi and can sign in again through an invite link.`,
+			endSignInsAct: "End sign-ins",
+			removeFromPi: "Remove from this Pi",
+			removeFromPiTitle: (name: string) => `Remove ${name} from this Pi?`,
+			removeFromPiText: (name: string) =>
+				`${name}'s roles and group memberships go, their open invite links are revoked and their sign-ins end. What they made stays, and so do the roles they gave others.`,
+			removeAct: "Remove",
+			removeFromPiNote: "Remove takes them out of every place; what they made stays.",
+			ownerNotManaged: "Owners can't be removed or signed out here.",
+			// The group page (`group-view.tsx`).
+			removeFromGroup: (group: string) => `Remove from ${group}`,
+			removeMemberNote: (name: string, group: string) =>
+				`Removes ${name} from ${group}; they keep whatever they have elsewhere.`,
+			usedIn: "Used in",
+			roleInPlace: (place: string) => `Role in ${place}`,
+			noRole: "No role",
+			// Make group (`make-group.tsx`).
+			groupName: "Group",
+			groupManagedBy: (place: string) => `Group · managed by ${place}`,
+			groupNote: (place: string) =>
+				`${place}'s Admins add and remove its members. Give it a role here, or join it through an invite link.`,
+			roleHere: "Role here",
 			// The invite sheet (target §10, §18).
 			inviteRole: "Their role",
 			inviteTarget: "To",
@@ -183,6 +270,15 @@ export const page = thingsPlugin.messages(
 			previewAgentMachines: (names: string) => `This session's agent works on: ${names}`,
 			// A thing's Settings face for a reader who manages it but isn't let in on it (target §18, §21).
 			livesHere: "Lives here",
+			// A thing's Settings face: its head's line, an inherited part's line, its groups.
+			kindIn: (kind: string, place: string) => `${kind} · in ${place}`,
+			kindFrom: (kind: string, place: string) => `${kind} · from ${place}`,
+			inPlace: (place: string) => `in ${place}`,
+			fromPlace: (place: string) => `from ${place}`,
+			readOnlyFrom: (place: string) => `From ${place} · read only here`,
+			hideFrom: (place: string) => `From ${place} · Hide here`,
+			manage: "Manage",
+			moveOpen: "Move…",
 			move: "Move",
 			// The person and group pages (target §10) and `/me`'s details.
 			personView: "Person",
@@ -197,7 +293,8 @@ export const page = thingsPlugin.messages(
 			membersHidden: "You can't see who is in this group.",
 			addMember: "Add member",
 			removeMember: "Remove",
-			account: "Sign-ins and account",
+			account: "Account",
+			yourSignIns: "Your sign-ins",
 			managedByNamed: (name: string) => `Managed by ${name}`,
 			managedElsewhere: "Managed by a workspace elsewhere",
 			managedByOwners: "Managed by the owners",
@@ -207,8 +304,7 @@ export const page = thingsPlugin.messages(
 			fromSource: (name: string) => `From ${name}`,
 			moveTitle: (name: string) => `Move ${name}`,
 			moveTo: "Where it goes",
-			moveHere: "Move here",
-			moveInto: (name: string) => `Into ${name}`,
+			moveHere: (name: string) => `Move to ${name}`,
 			moveUp: "Up",
 			moveConfirm: "Move",
 			moveNothingLost: "What comes here from above and who is here stay as they are.",
@@ -226,6 +322,25 @@ export const page = thingsPlugin.messages(
 			moveArchivedLeftOut: "Archived sessions below aren't counted.",
 			movedTo: (name: string, to: string) => `${name} moved to ${to}`,
 			moveUndo: "Undo",
+			// A row's ⋯ where its tap opens the thing (`HereRows`' `tap: "open"`).
+			rowActions: (name: string) => `Actions for ${name}`,
+			// The agents' `open` tool's card (`open-card.tsx`).
+			cardShowed: "Showed a thing",
+			cardShowing: "Showing a thing",
+			cardShowedThings: (count: number) => (count === 1 ? "Showed a thing" : `Showed ${count} things`),
+			cardShownTo: (name: string) => `shown to ${name}`,
+			cardShown: "shown",
+			cardShowedSomething: "Showed something",
+			cardOpen: "Open",
+			// The agents' `rename` tool's card (`rename-card.ts`).
+			cardRenamed: "Renamed to",
+			cardRenaming: "Renaming to",
+			cardRenamedTimes: (count: number) => (count === 1 ? "Renamed once" : `Renamed ${count} times`),
+			// The agents' `remove` tool's card (`remove-card.ts`).
+			cardRemovedThing: "Removed a thing",
+			cardRemovedPlace: "Removed a place",
+			cardRemoving: "Removing",
+			cardRemovedTimes: (count: number) => (count === 1 ? "Removed one" : `Removed ${count}`),
 		},
 	},
 	"page",

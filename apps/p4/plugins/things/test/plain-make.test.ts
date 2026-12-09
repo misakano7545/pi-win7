@@ -10,8 +10,8 @@ import type { WorkspaceId } from "@earendil-works/p4/v1";
 import { BROWSER_SKIP, DESKTOP, ids, PHONE } from "@earendil-works/p4/v1/testing";
 import { type PageWorld, pageWorld } from "./page-world.ts";
 
-const PLAIN = "p4.things.plain";
-const NOTES = "p4.notes.notes";
+const PLAIN = "pi.things.plain";
+const NOTES = "pi.notes.notes";
 
 /** The workspaces right below Team, as the server: id, name and whether Private. */
 async function below(w: PageWorld) {
@@ -53,16 +53,16 @@ describe("a plain workspace's make form", { skip: BROWSER_SKIP }, () => {
 				);
 				await browser.click(`[data-things-starter="${NOTES}"]`);
 				await browser.click("[data-things-private-choice]");
-				await w.shows("[data-things-plain-make-go]:not([disabled])");
-				await browser.click("[data-things-plain-make-go]");
+				await w.shows("[data-things-make-go]:not([disabled])");
+				await browser.click("[data-things-make-go]");
 				await browser.wait(`document.querySelector("[data-added]").textContent !== ""`);
 				const [made] = await below(w);
 				assert.equal(made?.private, true);
 				assert.deepEqual(await living(w, ids.workspace(made!.workspace)), [`${NOTES} Notebook`]);
 				// Left out: shared, nothing to start with.
 				await browser.click("[data-open-dialog]");
-				await w.shows("[data-things-plain-make-go]:not([disabled])");
-				await browser.click("[data-things-plain-make-go]");
+				await w.shows("[data-things-make-go]:not([disabled])");
+				await browser.click("[data-things-make-go]");
 				await browser.wait(
 					`document.querySelector("[data-added]").textContent !== ${JSON.stringify(made!.workspace)}`,
 				);

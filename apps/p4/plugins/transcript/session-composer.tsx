@@ -22,11 +22,13 @@ import {
 	type ModelChoice,
 	type ProviderRows,
 	type SendPart,
+	type SessionId,
 	type WithTicks,
 	withTicks,
 } from "@earendil-works/p4/v1";
 import {
 	ModelPicker,
+	type ModelPickerHandle,
 	useHeld,
 	useLive,
 	useModelNotice,
@@ -34,8 +36,22 @@ import {
 	useThings,
 	useWatch,
 } from "@earendil-works/p4/v1/web";
-import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
-import { Composer, type ComposerProps, type SessionComposerProps } from "./contract.web.ts";
+import {
+	type RefObject,
+	useCallback,
+	useImperativeHandle,
+	useMemo,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
+import {
+	Composer,
+	type ComposerHandle,
+	type ComposerProps,
+	type SessionComposerHandle,
+	type SessionComposerProps,
+} from "./contract.web.ts";
 import type { ConversationModel, ConversationModels, FeedRef } from "./conversation-model.ts";
 import { type ModelSetter, useModelChoice } from "./model-choice.ts";
 import { useTouch } from "./touch.ts";
@@ -98,15 +114,27 @@ function Wired(props: SessionComposerProps & { readonly model: ConversationModel
 		() => (noModel === undefined ? undefined : { text: noModel, live: answering }),
 		[noModel, answering],
 	);
+	const picker = useRef<ModelPickerHandle>(null);
+	const field = useRef<ComposerHandle>(null);
+	useImperativeHandle(
+		props.ref,
+		(): SessionComposerHandle => ({
+			quote: (quote) => field.current?.quote(quote),
+			pickModel: () => picker.current?.open(),
+		}),
+		[],
+	);
 	const footer = useMemo(
 		() => (
 			<FooterPicker
 				models={shownModels}
 				onChange={setter === undefined ? undefined : choice.choose}
+				picker={picker}
+				session={session}
 				value={choice.chosen ?? null}
 			/>
 		),
-		[shownModels, setter, choice.chosen, choice.choose],
+		[shownModels, setter, choice.chosen, choice.choose, session],
 	);
 	const send = useCallback(
 		(parts: readonly SendPart[], ctx: Context) =>
@@ -131,7 +159,7 @@ function Wired(props: SessionComposerProps & { readonly model: ConversationModel
 			footer={footer}
 			notice={choice.notice}
 			state={state}
-			ref={props.ref}
+			ref={field}
 		/>
 	);
 }
@@ -141,17 +169,23 @@ function Wired(props: SessionComposerProps & { readonly model: ConversationModel
  * the focus back in its text at the caret; not on a touch screen, where that would raise the keyboard.
  */
 function FooterPicker(props: {
+	/** Where its empty list adds a model provider: the session. */
+	readonly session: SessionId;
 	readonly models: readonly ProviderRows[] | undefined;
 	readonly value: ModelChoice | null;
 	readonly onChange: ((choice: ModelChoice) => void) | undefined;
+	/** Receives the picker's handle while it can change the choice (the composer's `pickModel`). */
+	readonly picker: RefObject<ModelPickerHandle | null>;
 }) {
 	const actions = ElanorComposer.useActions();
 	const touch = useTouch();
 	const returnFocus = useCallback(() => actions.focus({ at: "caret" }), [actions]);
 	return (
 		<ModelPicker
+			addProvidersAt={props.session}
 			models={props.models}
 			onChange={props.onChange}
+			ref={props.picker}
 			returnFocus={touch ? undefined : returnFocus}
 			value={props.value}
 			variant="ghost"

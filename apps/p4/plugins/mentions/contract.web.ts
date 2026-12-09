@@ -21,7 +21,7 @@ import {
 	type TableItem,
 	unknown,
 } from "@earendil-works/p4/v1";
-import type { Face, Target } from "@earendil-works/p4/v1/web";
+import type { Face, SessionSide, Target } from "@earendil-works/p4/v1/web";
 import type { ComponentType, ReactElement, ReactNode } from "react";
 import { collect } from "../things/collect.ts";
 import { LABEL_MAX, type MentionType, type MentionWhere } from "./contract.ts";
@@ -52,11 +52,17 @@ export type SourceProps<R extends JsonValue> = {
 	readonly report: (found: Found<R>) => void;
 };
 
-/** What a source found for `query`: its items (20 at most), and whether more may still come (`done: false`). */
+/**
+ * What a source found for `query`: its items (20 at most), whether more may still come (`done: false`), whether they
+ * are one step of a path (`step`: a folder's entries, as a shell lists them; its group shows more of them), and, when
+ * the search failed, what the list says instead of "Nothing found" (`error`).
+ */
 export type Found<R extends JsonValue> = {
 	readonly query: string;
 	readonly items: readonly SourceItem<R>[];
 	readonly done: boolean;
+	readonly step?: boolean;
+	readonly error?: string;
 };
 
 /** One thing a source found. */
@@ -72,6 +78,11 @@ export type SourceItem<R extends JsonValue> = {
 	readonly Icon?: ComponentType;
 	/** `rankLabel`'s, or a server's on the same scale: the list orders a group by it, then by label. */
 	readonly score: number;
+	/**
+	 * What a pick does instead of inserting a chip: the typed query becomes this text (after the trigger) and the list
+	 * stays open on it, as a shell completes a folder's path and goes on inside it (a folder descended into).
+	 */
+	readonly continueWith?: string;
 };
 
 /**
@@ -114,8 +125,14 @@ export const MentionChip = obj({
 /** A mention as the composer holds it (see `MentionChip`). */
 export type MentionChip = Static<typeof MentionChip>;
 
-/** Where a click on a mention goes: a target, opened through `useViewHost().openTarget`. */
-export type OpenAt = { readonly kind: "target"; readonly target: Target; readonly face?: Face };
+/**
+ * Where a click on a mention goes: a target, opened through `useViewHost().openTarget`; or an entry of the session's
+ * area, opened by `show` with the area's `useSessionSide()` (`side.open(entry, value)`: the entry's typed token and its
+ * value; where a session shows without an area, the chip opens nothing).
+ */
+export type OpenAt =
+	| { readonly kind: "target"; readonly target: Target; readonly face?: Face }
+	| { readonly kind: "side"; readonly show: (side: SessionSide) => void };
 
 /**
  * A type's group in the suggestions: people and agents first, then things here (every kind opted in with

@@ -6,7 +6,7 @@
 // `w=`, with the filters the test sets in its params (`of=notes`, `from=above`, `purpose=...`, `query=...`), its answer
 // as JSON (and a button for a paged list's `more`); the screen's id (`useScreenId`); buttons that navigate away,
 // replace the address in place, and go to a new entry showing the archived fold again (page-wide with
-// `screen=p4.page`), each keeping `w=`. Test code: plain elements.
+// `screen=pi.page`), each keeping `w=`. Test code: plain elements.
 
 import {
 	defineFacet,
@@ -34,6 +34,7 @@ import {
 	useAgentsPicker,
 	useArchived,
 	useLocate,
+	useMakeState,
 	useManagedThings,
 	usePeople,
 	usePicker,
@@ -66,15 +67,18 @@ export default defineFacet((_host, self) => {
 	});
 });
 
-/** Poster's make step: one button that hands over its input. */
-function PosterMake({ name, submit, onReady }: MakeProps<{ title: string }>) {
+/** Poster's make step: missing its title until its button gives one, then ready with it. */
+function PosterMake({ onState }: MakeProps<{ title: string }>) {
+	const [title, setTitle] = useState<string | undefined>(undefined);
+	useMakeState(
+		onState,
+		() => (title === undefined ? { kind: "missing", line: "No title" } : { kind: "ready", input: { title } }),
+		[title],
+	);
 	return (
-		<>
-			{name}
-			<button type="button" data-poster-make onClick={() => onReady({ title: "made" })}>
-				{submit}
-			</button>
-		</>
+		<button type="button" data-poster-make onClick={() => setTitle("made")}>
+			Title
+		</button>
 	);
 }
 
@@ -97,7 +101,7 @@ function ListsProbe() {
 			<button type="button" data-go-archived onClick={() => navigate(go("archived"))}>
 				archived
 			</button>
-			<button type="button" data-go-archived-page onClick={() => navigate(`${go("archived")}&screen=p4.page`)}>
+			<button type="button" data-go-archived-page onClick={() => navigate(`${go("archived")}&screen=pi.page`)}>
 				the page's archived fold
 			</button>
 			<button
@@ -244,9 +248,10 @@ function Make({ kind, w }: { readonly kind: KindName; readonly w: WorkspaceId })
 			<KindMake
 				blocked={false}
 				kind={kind}
-				name={<span data-make-name="" />}
-				onReady={setInput}
-				submit="Make"
+				onState={(state) => {
+					if (state.kind === "ready") setInput(state.input);
+				}}
+				suggestName={() => {}}
 				workspace={w}
 			/>
 			<p data-ready>{input === undefined ? "" : JSON.stringify(input)}</p>

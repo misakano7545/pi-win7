@@ -35,7 +35,7 @@ beforeEach(async () => {
 	store = await w.host.get(ThingsStore, {}, context);
 	pi = (await store.workspaces.children.page({ parent: ids.workspace("") }, 1, context)).items[0]!.workspace;
 	family = await store.makeWorkspace(
-		{ kind: ids.kind("p4.things.plain"), workspace: pi, name: "Family", input: {}, by: BY },
+		{ kind: ids.kind("pi.things.plain"), workspace: pi, name: "Family", input: {}, by: BY },
 		context,
 	);
 	anna = await store.createPerson({ name: "Anna", madeBy: BY }, context);
@@ -47,7 +47,7 @@ beforeEach(async () => {
 afterEach(() => w.close(context));
 
 /** A trigger failing every new sign-in's row: a sign-in that can't be issued (a full disk, say). */
-const FAIL_SIGN_INS = `CREATE TRIGGER fail_sign_ins BEFORE INSERT ON "p4.sign-in.sign-ins:p4.sign-in.sign-ins"
+const FAIL_SIGN_INS = `CREATE TRIGGER fail_sign_ins BEFORE INSERT ON "pi.sign-in.sign-ins:pi.sign-in.sign-ins"
 	BEGIN SELECT RAISE(ABORT, 'no sign-in'); END`;
 
 /** A one-use member link into Family, made by Anna with the note "for Leo": its token. */
@@ -134,6 +134,35 @@ describe("a refused link names its reason", () => {
 		const token = await link();
 		await store.setArchived({ parent: pi, workspace: family, archived: true }, context);
 		assert.deepEqual(await refusal(token), { status: 403, body: { refused: "gone" } }, "gone");
+	});
+});
+
+describe("a refused link in a browser still signed in", () => {
+	it("names the person besides the reason: a spent link, an expired one", async (t) => {
+		const leo = await store.createPerson({ name: "Leo", madeBy: BY }, context);
+		const kept = await (await w.host.get(SignIns, {}, context)).issue(
+			{ person: leo, name: "Leo", provider: "test", subject: leo, label: "t", kind: "browser" },
+			context,
+		);
+		const refusal = async (token: string) => {
+			const answer = await post(token, { signIn: kept.token });
+			return { status: answer.status, body: await answer.json() };
+		};
+		const token = await link();
+		assert.equal((await post(token, { name: "Mia" })).status, 200);
+		assert.deepEqual(
+			await refusal(token),
+			{ status: 403, body: { refused: "invalid", signedIn: "Leo" } },
+			"a refused invite names the person still signed in",
+		);
+		const { link: short } = await store.createInvite(
+			{ workspace: family, role: "editor", expires: 60_000, by: { kind: "person", person: anna } },
+			context,
+		);
+		const later = Date.now() + 60_001;
+		t.mock.method(Date, "now", () => later);
+		assert.deepEqual(await refusal(short), { status: 403, body: { refused: "expired", signedIn: "Leo" } });
+		assert.ok(!putIn().includes(partyKey({ kind: "person", person: leo })), "Leo is not put in");
 	});
 });
 
@@ -277,7 +306,7 @@ describe("redeeming through the provider", () => {
 		const database = new DatabaseSync(w.path);
 		try {
 			database.exec(
-				`CREATE TRIGGER fail_spend BEFORE DELETE ON "p4.things.store:p4.things.invites"
+				`CREATE TRIGGER fail_spend BEFORE DELETE ON "pi.things.store:pi.things.invites"
 				BEGIN SELECT RAISE(ABORT, 'no spend'); END`,
 			);
 			assert.equal(
@@ -372,7 +401,7 @@ describe("a link to one thing", () => {
 		assert.equal(await opened(link), `/w/${pi}/${family}/t/${plan}`);
 		// Made from a workspace below the thing's home: it opens at the home all the same.
 		const kids = await store.makeWorkspace(
-			{ kind: ids.kind("p4.things.plain"), workspace: family, name: "Kids", input: {}, by: BY },
+			{ kind: ids.kind("pi.things.plain"), workspace: family, name: "Kids", input: {}, by: BY },
 			context,
 		);
 		const below = await store.createInvite({ workspace: kids, target: plan, role: "viewer", uses: 3, by }, context);

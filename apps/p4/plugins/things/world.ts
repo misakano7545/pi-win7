@@ -72,7 +72,7 @@ import { addTo, removeFrom } from "./keyed-sets.ts";
 import { type LineInfo, LineInfos } from "./line-infos.ts";
 import { type ComputedSource, type KeyedSource, type ListReads, rowsSpecOf } from "./list-rows.ts";
 import { ListWatches, placed } from "./list-watches.ts";
-import { type ArchivedRow, ArchivedRowOrder, type LinkRow, type RolePlaceRow } from "./lists.ts";
+import { type ArchivedRow, ArchivedRowOrder, type LinkRow, type PiLinkRow, type RolePlaceRow } from "./lists.ts";
 import { locatedOf, type PlaceSource, placedOf } from "./located.ts";
 import type { Kinds } from "./lookup.ts";
 import { type MakeCatalog, type MakeRefusal, sameCatalog } from "./makes.ts";
@@ -93,7 +93,6 @@ import { type ViewHold, Views } from "./world-views.ts";
 
 /** The views the World builds itself, named as the things plugin's (beside registered Selections, in one map). */
 const CHILDREN_VIEW = thingsPlugin.id("children");
-const DESCENDANTS_VIEW = thingsPlugin.id("descendants");
 
 /** The telemetry names this module counts under, the things plugin's (target §2, "Names"). */
 const WORLD_ATTACHES = thingsPlugin.id("world-attaches");
@@ -247,16 +246,6 @@ export type ChildrenSource = { readonly workspace: WorkspaceId; readonly viewer:
 /** Whose eyes a children list sees with (see `ChildrenSource`). */
 export type ChildrenViewer = PathAsker | { readonly kind: "server" };
 
-/**
- * Which descendants list one screen asks for (`DescendantsList`): below which workspace, as whom (a person or a
- * session's agents), of which workspace kinds.
- */
-export type DescendantsSource = {
-	readonly workspace: WorkspaceId;
-	readonly viewer: PathAsker;
-	readonly kinds: readonly KindName[];
-};
-
 /** An attached archived list: what it reads, whom it tells, whether it is still held. */
 type ArchivedList = {
 	readonly source: ArchivedSource;
@@ -340,6 +329,11 @@ export class World {
 	 * any name changed (they show names, never patched by key), and their earliest link's expiry (`#linkExpiries`).
 	 */
 	readonly #links = new Set<RowsSource>();
+	/**
+	 * The Pi-wide lists among them (the owners' `AllInviteLinks`, `AllGroups` and `AllPeople`), filed at Pi: asked again whole by any
+	 * change of links, role rows, presence (groups and their members), names or workspaces anywhere.
+	 */
+	readonly #everywhere = new Set<RowsSource>();
 	/** When each invite links list's earliest link expires: it is asked again then. */
 	readonly #linkExpiries: Expiries<RowsSource, null>;
 	/** The World's clock (an invite link's expiry). */
@@ -517,32 +511,7 @@ export class World {
 	async attachChildren(source: ChildrenSource, observer: OrderedValueObserver<Ref>): Promise<ViewHold | undefined> {
 		if (!this.open) return undefined;
 		const frame = { viewer: source.viewer, under: this.#resolved(source.workspace) };
-		return this.views.attachBuilt(CHILDREN_VIEW, CHILDREN, true, frame, observer, this.#context);
-	}
-
-	/**
-	 * Attaches a descendants list's `observer` to the workspaces at any depth below `source`'s workspace (outside
-	 * sessions' leaves) its person is present in, of its kinds, by key (`DescendantsList`): a view the World builds
-	 * itself, keyed by its kinds, shared by equal sources.
-	 */
-	async attachDescendants(
-		source: DescendantsSource,
-		observer: OrderedValueObserver<Ref>,
-	): Promise<ViewHold | undefined> {
-		if (!this.open) return undefined;
-		const { workspace, viewer, kinds } = source;
-		const frame = { viewer, under: workspace };
-		const shape: ViewShape = { rows: { kind: "kinds", kinds: [...kinds] }, depth: "below", sort: [] };
-		// Its name keys the view with its kinds, after a `:` and joined by `,`, which no name holds: no registered
-		// Selection (a `<plugin>.<short>`) and no other kind set shares it.
-		return this.views.attachBuilt(
-			`${DESCENDANTS_VIEW}:${kinds.join(",")}`,
-			shape,
-			false,
-			frame,
-			observer,
-			this.#context,
-		);
+		return this.views.attachBuilt(CHILDREN_VIEW, CHILDREN, frame, observer, this.#context);
 	}
 
 	/**
@@ -753,6 +722,7 @@ export class World {
 		this.#lists.clear();
 		this.#pickers.clear();
 		this.#links.clear();
+		this.#everywhere.clear();
 		this.#linkExpiries.close();
 		this.#listsAt.clear();
 		this.#listsOf.clear();
@@ -971,6 +941,19 @@ export class World {
 		if (pending.labels.size > 0 || pending.renamed.size > 0) for (const list of this.#links) asked.add(list);
 		for (const at of pending.invites)
 			for (const list of this.#listsAt.get(at) ?? []) if (this.#links.has(list as RowsSource)) asked.add(list);
+		// A role row of a person a links list shows, wherever it is: whether a revoke would remove them may have changed.
+		for (const { party } of pending.roles)
+			for (const list of this.#showing.get(party) ?? []) if (this.#links.has(list as RowsSource)) asked.add(list);
+		// The Pi-wide lists: anything they show may have changed anywhere.
+		if (
+			pending.invites.size > 0 ||
+			pending.roles.length > 0 ||
+			pending.presence ||
+			pending.labels.size > 0 ||
+			pending.renamed.size > 0 ||
+			pending.workspaces.size > 0
+		)
+			for (const list of this.#everywhere) asked.add(list);
 		for (const list of asked) this.#askList(list);
 		const patches = new Map<AskedSource, Set<RowKey>>();
 		const patch = (list: AskedSource, shows: Shows, key: RowKey) => {
@@ -1042,9 +1025,11 @@ export class World {
 	#expiresNext(list: AskedSource): void {
 		if (!(list instanceof RowsSource) || !this.#links.has(list)) return;
 		let next: number | undefined;
-		// A links list's rows are link rows (`InviteLinks`).
-		for (const row of list.rows as readonly LinkRow[])
-			if (next === undefined || row.expiresAt < next) next = row.expiresAt;
+		// A links list's rows are link rows (`InviteLinks`), the Pi's each with its link (`AllInviteLinks`).
+		for (const row of list.rows as readonly (LinkRow | PiLinkRow)[]) {
+			const { expiresAt } = "link" in row ? row.link : row;
+			if (next === undefined || expiresAt < next) next = expiresAt;
+		}
 		this.#linkExpiries.set(list, "next", null, next === undefined ? undefined : (next as EpochMs));
 	}
 
@@ -1101,9 +1086,13 @@ export class World {
 		observer: FollowObserver<unknown>,
 	): Promise<FollowAttachment<readonly unknown[]> | undefined> {
 		if (!this.open) return undefined;
-		const list = this.#fileList(new RowsSource(rowsSpecOf(this.listReads(), source), observer));
+		// A Pi-wide list names Pi by `PI_WORKSPACE`: filed at Pi's own id.
+		const piWide = source.list === "allLinks" || source.list === "allGroups" || source.list === "allPeople";
+		const filed = piWide ? { ...source, workspace: this.pi } : source;
+		const list = this.#fileList(new RowsSource(rowsSpecOf(this.listReads(), filed), observer));
 		if (source.list === "picker") this.#pickers.set(list, source.purpose);
-		if (source.list === "links") this.#links.add(list);
+		if (source.list === "links" || source.list === "allLinks") this.#links.add(list);
+		if (piWide) this.#everywhere.add(list);
 		const rows = list.start();
 		this.#show(list);
 		this.#expiresNext(list);
@@ -1324,6 +1313,7 @@ export class World {
 		this.#release(callerKeyOf(list.spec.asker));
 		this.#pickers.delete(list);
 		if (list instanceof RowsSource && this.#links.delete(list)) this.#linkExpiries.dropOwner(list);
+		if (list instanceof RowsSource) this.#everywhere.delete(list);
 		for (const key of this.#shown.get(list) ?? []) removeFrom(this.#showing, key, list);
 		this.#shown.delete(list);
 		this.#agentsShown.delete(list);
@@ -1761,7 +1751,7 @@ export class World {
 		return this.#pi;
 	}
 
-	/** The workspace `workspace` names for `Workspace`'s sources: itself, or Pi for `""` (`useWorkspace()`). */
+	/** The workspace `workspace` names for `Workspace`'s sources: itself, or Pi for `""` (`PI_WORKSPACE`). */
 	#resolved(workspace: WorkspaceId): WorkspaceId {
 		return workspace === "" ? this.pi : workspace;
 	}
@@ -1779,7 +1769,7 @@ export class World {
 	#accessOf(workspace: WorkspaceId): WorkspaceAccess {
 		const memo = this.#memos.get(workspace);
 		if (memo !== undefined) return memo.access;
-		const computed = computeAccess(this.c, workspace, (parent) => this.#accessOf(parent));
+		const computed = computeAccess(this.c, workspace, (parent) => this.#accessOf(parent), this.#kinds());
 		// A workspace that does not exist, or whose line above is cut (a removal under way), gives nothing.
 		if (computed === undefined) return GONE;
 		this.#context.telemetry.metrics?.counter(WORLD_COMPUTES).add(1);

@@ -3,7 +3,7 @@
 // source, and the invite links that bring people in (their writes are `invites.ts`'s). The tables, and the writes on
 // persons and groups the store runs inside its transactions (`PeopleWrites`); what goes with a source when it goes is
 // the cleanup's (`cleanup.ts`). The machine owner's person is made at the store's first start and marked
-// (`p4.things.owner`): the person the owner link signs in as.
+// (`pi.things.owner`): the person the owner link signs in as.
 
 import {
 	and,
@@ -37,6 +37,7 @@ import {
 	takenByRemoveMember,
 } from "./contract.ts";
 import { InviteUses } from "./lists.ts";
+import { messages } from "./messages.ts";
 import { thingsPlugin } from "./plugin.ts";
 import type { Rung } from "./rungs.ts";
 
@@ -150,7 +151,7 @@ export const Invites = thingsPlugin.table("invites", {
 export const NO_TARGET = "" as ThingId;
 
 /** An invite link's id (`<invite>.<secret>` is the link): made by `InviteWrites.create`. */
-export type InviteId = Brand<string, "p4.things.invite">;
+export type InviteId = Brand<string, "pi.things.invite">;
 
 /** A new person's id: the one place a person's id is made. */
 function newPerson(): PersonId {
@@ -311,4 +312,15 @@ export function addToGroupRefusal(
 ): void {
 	if (c.groups.get({ group }) === undefined) throw invalid("args", `things: no group ${group}`);
 	if (c.persons.get({ person }) === undefined) throw invalid("args", `things: no person ${person}`);
+}
+
+/**
+ * Throws unless person `person` exists in `c` and is not an owner (`ownerNotRemoved`): an owner, the caller included, is
+ * never removed nor signed out by another (target §10; one's own sign-ins end on `/me`).
+ */
+export function removableRefusal(c: Pick<Reads, "persons">, { person }: { readonly person: PersonId }): void {
+	const row = c.persons.get({ person });
+	if (row === undefined) throw invalid("args", `things: no person ${person}`);
+	if (row.owner === 1)
+		throw invalid("args", `things: ${person} is an owner`, { message: messages.message("ownerNotRemoved") });
 }

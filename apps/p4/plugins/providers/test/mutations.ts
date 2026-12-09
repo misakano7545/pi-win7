@@ -1,6 +1,6 @@
 // The mutation check (testing.md rule 12; `test/mutate.ts`) for the providers plugin's rules (the model picker's
 // included; its page rules with `P4_BROWSER_TESTS=1` and `CHROMIUM_BIN`), the harness's interface-wide parts and
-// readiness, and the things layer's `model` requirement. Run by hand (through `heavy.sh
+// readiness, the things layer's `model` requirement, and the mentions of models and thinking levels (ERNDL-1612). Run by hand (through `heavy.sh
 // test`), not by `npm test`:
 //   node --conditions=source --disable-warning=ExperimentalWarning plugins/providers/test/mutations.ts [--rule=<rule>...]
 
@@ -9,6 +9,73 @@ import { type Mutation, mutate } from "../../../test/mutate.ts";
 const P = "plugins/providers";
 
 const MUTATIONS: readonly Mutation[] = [
+	{
+		rule: "ERNDL-1612: models list the newest first among equal matches",
+		file: `${P}/model-mention-web.ts`,
+		find: "NEWEST_FIRST.compare(b.label, a.label)",
+		replace: "a.label.localeCompare(b.label)",
+		tests: [`${P}/test/model-mention-web.test.ts`],
+		fails: "the newest models first",
+	},
+	{
+		rule: "ERNDL-1612: models are listed only for a match of 50 or more",
+		file: `${P}/model-mention-web.ts`,
+		find: "if (score < MATCH_MIN) continue;",
+		replace: "if (score <= 0) continue;",
+		tests: [`${P}/test/model-mention-web.test.ts`],
+		fails: "letters merely in order are left out",
+	},
+	{
+		rule: "ERNDL-1612: thinking levels keep Durable's order among equal matches",
+		file: `${P}/model-mention-web.ts`,
+		find: "score: score - at / 100 }",
+		replace: "score }",
+		tests: [`${P}/test/model-mention-web.test.ts`],
+		fails: "equal matches in Durable's order",
+	},
+	{
+		rule: "ERNDL-1612: a model the session's providers don't offer is unavailable",
+		file: `${P}/model-expansion.ts`,
+		find: "if (error instanceof PluginError && error.code === NOT_OFFERED) return undefined;",
+		replace:
+			'if (error instanceof PluginError && error.code === NOT_OFFERED) return { model: { name: "" }, listed: models };',
+		tests: [`${P}/test/model-expansion.test.ts`],
+		fails: "a model not offered is unavailable",
+	},
+	{
+		rule: "ERNDL-1612: a model's offer is asked once the session's list is complete",
+		file: `${P}/model-expansion.ts`,
+		find: "await until(models.complete, (complete) => complete, waiting);",
+		replace: "",
+		tests: [`${P}/test/model-expansion.test.ts`],
+		fails: "an offered model is readable",
+	},
+	{
+		rule: "ERNDL-1612: a Use taken back while a model's block is made leaves it unavailable",
+		file: `${P}/model-expansion.ts`,
+		find: 'if (!found.listed.providers.value.includes(subject.provider)) return { kind: "unavailable" };',
+		replace: "",
+		tests: [`${P}/test/model-expansion.test.ts`],
+		fails: "no id goes out once the Use is gone",
+	},
+	{
+		rule: "ERNDL-1612: a model's block cuts its names",
+		file: `${P}/model-expansion.ts`,
+		find: "return name.length > NAME_MAX ?",
+		// The cut kept as it is, only never taken.
+		replace: "return false ?",
+		tests: [`${P}/test/model-expansion.test.ts`],
+		fails: "each name cut to 200",
+	},
+	{
+		rule: "ERNDL-1612: the composer's check of a model takes at most CHECK_MS",
+		file: `${P}/model-expansion.ts`,
+		find: "resolve(UNAVAILABLE);\n\t\t\t\tcancel();",
+		replace: "",
+		tests: [`${P}/test/model-expansion.test.ts`],
+		// The check never ends: the case times out.
+		fails: "✖ is marked unreadable by the composer's check after 5 seconds of",
+	},
 	{
 		rule: "an attempt of another flow makes nothing",
 		file: `${P}/model-provider.ts`,
@@ -49,6 +116,30 @@ const MUTATIONS: readonly Mutation[] = [
 		fails: "concurrent sign-ins retained a displaced secret",
 	},
 	{
+		rule: "activation removes unselected credentials",
+		file: `${P}/model-provider-store.ts`,
+		find: "if (binding.token !== token) await secrets.remove(binding, ctx);",
+		replace: "",
+		tests: [`${P}/test/model-provider-store.test.ts`],
+		fails: "activation retained an unused credential",
+	},
+	{
+		rule: "activation waits for queued credential promotions",
+		file: `${P}/model-provider-store.ts`,
+		find: "await things.pending({}, ctx);",
+		replace: "",
+		tests: [`${P}/test/model-provider-store.test.ts`],
+		fails: "activation missed a queued credential promotion",
+	},
+	{
+		rule: "activation reconciles all credential pages",
+		file: `${P}/model-provider-store.ts`,
+		find: "after = bindings.next;",
+		replace: "after = undefined;",
+		tests: [`${P}/test/model-provider-store.test.ts`],
+		fails: "activation skipped unused credentials in a page",
+	},
+	{
 		rule: "a refresh leases only the token its authorization selected",
 		file: `${P}/model-provider-store.ts`,
 		find: 'if (row?.token !== expectedToken) return { kind: "changed" } as const;',
@@ -71,6 +162,31 @@ const MUTATIONS: readonly Mutation[] = [
 		replace: "if ((await tx.get(rows, { provider })) === undefined) return false;",
 		tests: [`${P}/test/reload.test.ts`],
 		fails: "stale refresh released the new lease",
+	},
+	{
+		rule: "an unreadable credential requires sign-in again",
+		file: `${P}/model-provider-store.ts`,
+		find: 'error.code === "pi.secrets.item-unreadable" ||',
+		replace: "",
+		tests: [`${P}/test/model-provider-store.test.ts`],
+		fails: "✖ requires sign-in again for unreadable ciphertext",
+	},
+	{
+		rule: "a vault access refusal does not require sign-in again",
+		file: `${P}/model-provider-store.ts`,
+		find: 'error.code === "pi.secrets.item-unreadable" ||',
+		replace: 'error.code === "pi.secrets.item-unreadable" || error.code === "pi.secrets.access-denied" ||',
+		tests: [`${P}/test/model-provider-store.test.ts`],
+		fails: "✖ does not ask for a new sign-in when the vault is unavailable or its access is refused",
+	},
+	{
+		rule: "only an unreadable credential still selected needs sign-in again",
+		file: `${P}/model-provider-store.ts`,
+		find: "authorization.needsSignIn = await settle(\n\t\t\t\t\t\t\t\tselected.provider,\n\t\t\t\t\t\t\t\tselected.token,\n\t\t\t\t\t\t\t\t{ failedAt: epochNow() },\n\t\t\t\t\t\t\t\tcontext,\n\t\t\t\t\t\t\t);",
+		replace:
+			"await settle(selected.provider, selected.token, { failedAt: epochNow() }, context);\n\t\t\t\t\t\t\tauthorization.needsSignIn = true;",
+		tests: [`${P}/test/model-provider-store.test.ts`],
+		fails: "✖ does not mark a newer sign-in failed when an older credential is unreadable",
 	},
 	{
 		rule: "a failed refresh refuses at once for a while",
@@ -291,8 +407,8 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "an open model list closes when the page traverses",
 		file: `${P}/model-picker.tsx`,
-		find: "{...root}\n\t\t\topen={popup.open}",
-		replace: "{...root}\n\t\t\topen={undefined}",
+		find: "{...root}\n\t\t\t\topen={popup.open}",
+		replace: "{...root}\n\t\t\t\topen={undefined}",
 		tests: [`${P}/test/model-picker.test.ts`],
 		fails: 'querySelector("[data-providers-models]") === null',
 	},
@@ -323,8 +439,8 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "a form's picker draws field triggers",
 		file: `${P}/model-picker.tsx`,
-		find: 'return variant === "ghost"\n\t\t? ({ variant: "ghost", density: "compact" } as const)',
-		replace: 'return true\n\t\t? ({ variant: "ghost", density: "compact" } as const)',
+		find: 'return variant === "field"\n\t\t? ({ variant: "default", density: "default" } as const)',
+		replace: 'return false\n\t\t? ({ variant: "default", density: "default" } as const)',
 		tests: [`${P}/test/model-picker.test.ts`],
 		fails: "a form's field trigger",
 	},

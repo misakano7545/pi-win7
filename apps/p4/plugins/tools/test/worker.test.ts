@@ -1,4 +1,4 @@
-// The coding tools' harness part (target §6), as the worker facet contributes it to `p4.things.harness-parts`, given
+// The coding tools' harness part (target §6), as the worker facet contributes it to `pi.things.harness-parts`, given
 // the coding tools an agent holds (real references, held as the session's worker on a server with the things plugin,
 // `kindServer`): nothing held gives nothing; the nearest held gives exactly Durable's tools it doesn't switch off, each
 // `direct`, with Durable's fields unchanged and no `scope`; a nearer one (Override here) replaces Pi's whole, and a
@@ -235,8 +235,7 @@ describe("the coding tools' harness part", () => {
 	it("refuses every call once the agent is no longer let in on the thing, whose last grant it keeps", async () => {
 		const tools = await seeded(n);
 		await giving([tools], async (part, ctx, [held]) => {
-			// Hidden in the session by a quiet place (an override thing is never hidden by itself): the grant the denied
-			// reference keeps (its last state) still has Use.
+			// Hidden in the session by a quiet place: the grant the denied reference keeps (its last state) still has Use.
 			await n.things.setDefaults({ workspace: s1, showsThings: false }, context);
 			await until(held!.ref.state, (state) => state.kind === "failed", within("the agent denied", ctx));
 			assert.ok(held!.ref.granted.has("use"));

@@ -21,7 +21,10 @@ import {
 	MachineV1,
 	ModelProviderV1,
 	memoryLinkPair,
+	obj,
 	type P4Principal,
+	plugin,
+	ReadAt,
 	type RefState,
 	type SessionId,
 	until,
@@ -33,6 +36,10 @@ import { ids } from "@earendil-works/p4/v1/testing";
 import {
 	defineExtension,
 	defineTask,
+	defineTool,
+	fauxAssistantMessage,
+	fauxText,
+	fauxToolCall,
 	Harness,
 	type HarnessPart,
 	HarnessPlugins,
@@ -47,11 +54,24 @@ import {
 } from "@earendil-works/p4/v1/worker";
 import { eventually, within } from "../../../test/until.ts";
 import { AgentParts } from "../../harness/agent-parts.ts";
-import { type HarnessWorld, harnessWorld, SENDER, type WorldOptions } from "../../harness/test/world.ts";
+import {
+	FAUX,
+	type HarnessWorld,
+	harnessWorld,
+	holdingOf,
+	ModelProviderKind,
+	PROVIDER,
+	partFacet,
+	SENDER,
+	SETTINGS,
+	type WorldOptions,
+} from "../../harness/test/world.ts";
 import runnerWorker from "../../runner/worker.ts";
 import { DEVICES, Device, Local } from "../../things/test/devices.ts";
-import { OwnAgent, type Report, SessionStart } from "../contract.ts";
-import { Subagents, type SubagentsMap } from "../contract.worker.ts";
+import { OwnAgent, type Report, SessionStart, type SessionSummary } from "../contract.ts";
+import { NO_SUBAGENTS, Subagents, type SubagentsMap } from "../contract.worker.ts";
+import { serveReporter } from "../reporter.ts";
+import { markOf } from "../status.ts";
 import sessionsWorker from "../worker.ts";
 import { SESSIONS, type SessionsServer, sessionsServer, WITH_MACHINES } from "./sessions.ts";
 
@@ -474,7 +494,7 @@ describe("an archive freezes the session's work", () => {
 			await holding.cancelled.promise;
 			await archive(false);
 			await until(settings, (value) => value?.ended === false, within("the restore", context));
-			const reload = worker.reload("p4.harness", context);
+			const reload = worker.reload("pi.harness", context);
 			await until(harnesses, (value) => value !== harness, within("the old harness withdrawn", context));
 			holding.release.resolve();
 			await reload;
@@ -693,7 +713,7 @@ describe("an archive freezes the session's work", () => {
 			context,
 		);
 		await holding.entered.promise;
-		const reload = worker.reload("p4.harness", context);
+		const reload = worker.reload("pi.harness", context);
 		try {
 			await holding.cancelled.promise;
 			await until(harnesses, (value) => value !== harness, within("the old harness withdrawn", context));
@@ -735,7 +755,7 @@ describe("an archive freezes the session's work", () => {
 			context,
 		);
 		await holding.entered.promise;
-		const reload = worker.reload("p4.harness", context);
+		const reload = worker.reload("pi.harness", context);
 		try {
 			await holding.cancelled.promise;
 			// The reload's teardown stopped waiting (its native close timed out): the join is still under way.
@@ -772,7 +792,7 @@ describe("an archive freezes the session's work", () => {
 			facets: [
 				{ name: SESSIONS, facet: sessionsWorker },
 				{ name: "test.parts", facet: parts },
-				{ name: "p4.runner", facet: runnerWorker },
+				{ name: "pi.runner", facet: runnerWorker },
 			],
 		});
 		w = worker;
@@ -787,7 +807,7 @@ describe("an archive freezes the session's work", () => {
 			context,
 		);
 		await holding.entered.promise;
-		const reload = worker.reload("p4.harness", context);
+		const reload = worker.reload("pi.harness", context);
 		try {
 			await holding.cancelled.promise;
 			await until(harnesses, (value) => value !== harness, within("the old harness withdrawn", context));
@@ -1187,6 +1207,80 @@ describe("the reporter", () => {
 	});
 });
 
+// Mario, 2026-12-09: two sessions told to sleep 60 s showed unread while they slept: the step's message, saying what it
+// does before its tool call, moved `answeredAt`, and unread ranked above working.
+describe("the reporter's answers", () => {
+	it("moves answeredAt with a run's final answer only: a step and a long tool call read working, unread after", async () => {
+		const session = await s.session("Robot");
+		const slept = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+		const Sleep = plugin("test").thing("sleep", { version: 1, ticks: {}, input: obj({}) });
+		const sleep = defineTool({
+			name: "sleep_call",
+			description: "Sleeps until the test releases it.",
+			direct: true,
+			replay: "safe",
+			parameters: obj({}),
+			execute: async () => {
+				slept.entered.resolve();
+				await slept.release.promise;
+				return { output: [{ type: "text", text: "slept" }] };
+			},
+		});
+		// The reporter alone of the sessions plugin (with its subagents' registry, none named), beside the world's
+		// stand-in settings and holding (the faux model).
+		const reporter = defineFacet((host) => {
+			host.serve(Subagents, { compose: () => NO_SUBAGENTS });
+			serveReporter(host);
+		});
+		w = await harnessWorld(context, {
+			session,
+			server: s.n.host,
+			settings: SETTINGS,
+			holding: holdingOf({ [ModelProviderKind.name]: [PROVIDER], [Sleep.name]: [] }),
+			facets: [{ name: SESSIONS, facet: reporter }, partFacet("test.sleep", Sleep, () => ({ tools: [sleep] }))],
+		});
+		s.current.set(session, w.host.incarnation);
+		const harness = await w.harness(context);
+		const things = await s.n.host.get(Things, {}, context);
+		// The World's facts of the session, its summary this plugin's.
+		const facts = async () => {
+			const row = (await things.factsOf({ rows: [session] }, context))[0]!;
+			return { ...row, summary: row.summary as SessionSummary | null };
+		};
+		const answeredAt = (row: Awaited<ReturnType<typeof facts>>) => row.summary?.answeredAt ?? 0;
+		const ask = async (text: string) => {
+			const id = await harness.submit(undefined, { text, requestId: text, author: SENDER }, context);
+			return (await harness.durable.submission(id, context))!.wait(context);
+		};
+		// A first run's answer, read by its viewer.
+		FAUX.setResponses([fauxAssistantMessage("Hello.")]);
+		await ask("hi");
+		const first = await eventually(facts, (row) => row.attention === "none" && answeredAt(row) > 0);
+		const read = answeredAt(first);
+		// The next run: a step saying what it does with a call of a long tool, then its final answer.
+		FAUX.setResponses([
+			fauxAssistantMessage([fauxText("Sleeping for 60 seconds."), fauxToolCall("sleep_call", {})], {
+				stopReason: "toolUse",
+			}),
+			fauxAssistantMessage("Slept 60 seconds."),
+		]);
+		const asked = ask("sleep for 60 seconds");
+		await slept.entered.promise;
+		// The step is reported (its time the newest message's), the tool runs: working, the answer still the first.
+		const during = await eventually(facts, (row) => row.attention === "working" && row.touchedAt > first.touchedAt);
+		assert.equal(answeredAt(during), read);
+		for (const mark of [read, read - 1]) {
+			assert.equal(markOf({ ...during, marks: { [ReadAt.name]: mark } }), "working", `read at ${mark - read}`);
+		}
+		slept.release.resolve();
+		await asked;
+		// Ended: its final answer moved answeredAt; unread for a viewer who read the first, read for one who saw it.
+		const after = await eventually(facts, (row) => row.attention === "none" && answeredAt(row) > read);
+		assert.equal(markOf({ ...after, marks: { [ReadAt.name]: read } }), "unread");
+		assert.equal(markOf({ ...after, marks: { [ReadAt.name]: answeredAt(after) } }), "idle");
+	});
+});
+
 describe("the reporter's locations", () => {
 	// Astra, ERNDL-1250 non-core round: a move of an idle conversation reached the harness, but the agent thing's
 	// `conversations` kept the old folder until something else was reported.
@@ -1347,7 +1441,7 @@ describe("reloads while in use", () => {
 		let reads = 0;
 		const all = StatementSync.prototype.all;
 		t.mock.method(StatementSync.prototype, "all", function (this: StatementSync, ...args: Parameters<typeof all>) {
-			if (this.sourceSQL.includes("p4.sessions.agents")) reads++;
+			if (this.sourceSQL.includes("pi.sessions.agents")) reads++;
 			return all.apply(this, args);
 		});
 		await worker.reload(SESSIONS, context);
@@ -1433,7 +1527,7 @@ describe("the session's objects across a reload and an outage (Unit A review r15
 			SESSIONS,
 			context,
 			defineFacet((host) =>
-				contribute(host, "p4.sessions.holding", (self) => self.contribute(HeldThings, self.writable(undefined))),
+				contribute(host, "pi.sessions.holding", (self) => self.contribute(HeldThings, self.writable(undefined))),
 			),
 		);
 		await until(held, (v) => v === undefined, within("the pending successor", context));

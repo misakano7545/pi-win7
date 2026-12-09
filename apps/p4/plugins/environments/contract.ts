@@ -1,5 +1,5 @@
-// The machines (target §7, §14): the interface `p4.environments.machine` (`MachineV1`), which every
-// machine kind implements, and this plugin's own kind, This device (`p4.environments.this-device`), the
+// The machines (target §7, §14): the interface `pi.environments.machine` (`MachineV1`), which every
+// machine kind implements, and this plugin's own kind, This device (`pi.environments.this-device`), the
 // machine p4 runs on. A machine has a plain `status`; people use it with Use (start sessions there, later reach its
 // files and terminals), the agents run commands there with Work, neither giving a member. A new link starts with Use
 // for everyone there and Work for the agents; a share's guests get nothing (things-decisions 126). This device has no
@@ -35,7 +35,7 @@ export const MachineV1 = environmentsPlugin.interface("machine", {
 	},
 });
 
-/** A machine's id: a thing of any kind implementing `p4.environments.machine`. */
+/** A machine's id: a thing of any kind implementing `pi.environments.machine`. */
 export type MachineId = IdOf<typeof MachineV1>;
 
 /** This device: the machine p4 runs on, one per Pi, made by this plugin in Pi (made again if deleted). */
@@ -50,23 +50,25 @@ export const ThisDevice = environmentsPlugin.thing("this-device", {
 
 /**
  * A machine as the picker shows it: its id (`machine`) and name, whether the machine rule lets the caller use it there
- * (`usable`), and whether the agents may work there (`agentsWork`: a new session's own agents' answer there, their
- * rung giving Work).
+ * (`usable`), whether the agents may work there (`agentsWork`: a new session's own agents' answer there, their rung
+ * giving Work), and its status as the keeper last saw it (`unavailable`: offline, after a failed connect).
  */
 export const MachineRow = obj({
 	machine: str<MachineId>(),
 	name: str(),
 	usable: bool(),
 	agentsWork: bool(),
+	status: MachineStatus,
 });
 
 /**
  * The machines a caller is let in on in `workspace`, of every kind implementing
- * `p4.environments.machine`, whole and live, in id order (`useMachines` sorts them by name). For a
+ * `pi.environments.machine`, whole and live, in id order (`useMachines` sorts them by name). For a
  * person or an agent present in `workspace`.
  */
 export const Machines = environmentsPlugin.remote("machines", {
-	version: 1,
+	// 2: a row's `status`.
+	version: 2,
 	params: { workspace: WorkspaceId },
 	hostAddress: () => Server(),
 	// A present caller's admission carries no data.

@@ -23,12 +23,12 @@ plugins/<plugin>/     a folder of a repository (the built-ins: apps/p4/plugins/,
 - Each facet is `export default defineFacet((host, self) => { … })`, found by file name; nothing registers a plugin.
   `plugin()` makes the names, and the facets register what they serve with `defineFacet` and the things layer's
   helpers (`thingServer`, `thingPage`, `thingTools`, `thingHarness`).
-- **Names** ([target-api.md](target-api.md) §2 "Names"): `plugin.ts`'s `notesPlugin = plugin("p4.notes")` makes every
-  name the plugin declares: `notesPlugin.thing("notes", …)` is `p4.notes.notes`, `notesPlugin.table("rows", …)`,
+- **Names** ([target-api.md](target-api.md) §2 "Names"): `plugin.ts`'s `notesPlugin = plugin("pi.notes")` makes every
+  name the plugin declares: `notesPlugin.thing("notes", …)` is `pi.notes.notes`, `notesPlugin.table("rows", …)`,
   `notesPlugin.messages(catalog)`, `notesPlugin.view("notes")`; and `notesPlugin.id(short)` every other name in a space
   plugins share (a `contribute` object, a page-state key, a telemetry counter, an error code). The plugin name is plain,
   dot-separated kebab-case parts (`[a-z0-9]+(-[a-z0-9]+)*`), yours to make unique (`acme.polls`); a built-in's is
-  `p4.<folder>`. A short name is kebab case too (no `_`, no `--`: names.md "Kebab case" says why). `/v1` exports no raw
+  `pi.<folder>`. A short name is kebab case too (no `_`, no `--`: names.md "Kebab case" says why). `/v1` exports no raw
   definer, and no registration checks whose name you declare: a clash shows as Chord's "served twice" or a registry's
   duplicate report. Ticks, members, columns, message keys, tool names and command names stay short.
 
@@ -116,10 +116,10 @@ export const NotesKind = notesPlugin.thing("notes", {
 | Field | Rule |
 | --- | --- |
 | name | `<name>.<kind>` (`<name>` the plugin name) (its short name the first argument); kinds, workspace kinds and interfaces share one name space; one plugin serves a kind |
-| `ticks` | verbs; `label` a message; `for` `"people"`, `"agents"` or `"all"` (default); `gives` members and ticks. No `gives`: a flag tick, read as `granted.has("work")` (a machine's agents' Work, `environments/contract.ts:34`); its grant is a last state too (§7, "References go away"): an action a flag tick gates runs only while the reference is `live` and grants the tick (`environments/worker.ts:66-73`) |
+| `ticks` | verbs; `label` a message; `for` `"people"`, `"agents"` or `"all"` (default); `gives` members and ticks. No `gives`: a flag tick, read as `granted.has("work")` (a machine's agents' Work, `ThisDevice`'s `work` in `environments/contract.ts`); its grant is a last state too (§7, "References go away"): an action a flag tick gates runs only while the reference is `live` and grants the tick (`machinePart` in `environments/worker.ts`) |
 | `atLeast` (per tick) | the lowest rung that has it: reading Viewer, using and changing content Participant, configuring Editor, none (Admin's) for what only an Admin should do; a plugin role in a list (`[admin, Moderator]`); `{ people: editor, agents: admin }` for a tick that changes what agents may do (their tools, Defaults, instructions), so a session's own agents (Editor of it) don't and a setup agent (Admin) does |
 | `make` | who may make one: `{ atLeast, for? }` (`atLeast` a rung or `{ people, agents }`; `for: "people"` for credentials, money, code); none: only its plugin's server code |
-| `override` | only when not `false`; `override: true`: one per place, the nearest shown applies; one can't be hidden by itself (a quiet place hides it with everything from above; showing one there is allowed) |
+| `override` | only when not `false`; `override: true`: one per place, the nearest shown applies; hiding one from above at a place hides every one of the kind from above there and below (none applies, no fallback), as a quiet place does with everything; showing one there brings it back |
 | `input` | what a make hands over, checked on the server; never a secret |
 | `seed` | `{ name, input }`: the plugin seeds one in Pi, fixed there (the only one without `make`); server code finds it with `OneThing { kind }` |
 | `views` | the view ids its `thingPage` registers, exactly, in order, each a token from the plugin's `contract.ts` (`views: [NotesView]`), until [ERNDL-1404 p4: kinds declare no view ids](https://linear.app/earendil/issue/ERNDL-1404) |
@@ -164,25 +164,27 @@ export const NotesKind = notesPlugin.thing("notes", {
   ```
 
   The built-in kinds offer only such partial methods (Session defaults' `setFields`, coding tools' `switchTool`),
-  but for one: instructions' `set({ text })` replaces their one text on purpose (a text has no parts to merge; the last
-  save wins). A whole-value method fits only where one editor owns the whole value, or the value is one piece, so
-  nobody else can change part of it meanwhile.
+  but for two: instructions' `set({ text })` replaces their one text on purpose (a text has no parts to merge; the last
+  save wins), and the agent thing's `setModel({ conversation, model })` takes a whole `ModelChoice` (provider, model and
+  thinking level are one value): the composer's picker and the session's `edit` tool write it whole, the part not
+  changed as they last saw it, so of two changes at once the last commit wins. A whole-value method fits only where one
+  editor owns the whole value, or the value is one piece, so nobody else can change part of it meanwhile.
 - `granted` holds the ticks, the ticks they give and their members; an answer read as data (`things.answerOf`,
   `givesTo`) holds the ticks with every tick they give, no members. Never expand either by hand.
 
 ## 3. Serving it: the store and `thingServer`
 
-**The store** is a `local` with empty params, `<plugin>Plugin.local("store", …)` (`notes/store.ts:36-150`): it owns the
-tables, keys rows by thing id, reads through named queries, writes one transaction each, and checks no caller. An id, a
-key, a time or a kind name is its brand's schema from `/v1` (`ThingId`, `WorkspaceId`, `PartyKey`, `EpochMs`,
-`KindName`; your own `NoteId` from `str<NoteId>()`, its brand named `<name>.<noun>` so no other plugin's id passes
-for it, names.md "Ids, keys and fields"); the rest are plain `str()`, `int()`, `num()`, `bool()`, `opt(…)` or `json(…)`.
-Columns carry no bounds or patterns (argument schemas check them). Keys and conditions are checked by brand:
-`tx.get(rows, { notebook, note })` with the two swapped, or `eq(n.notebook, workspace)`, doesn't compile (a condition
-takes its column's type; name a wider one to compare as it: `inArray<ThingId>(r.machine, things)`).
+**The store** is a `local` with empty params, `<plugin>Plugin.local("store", …)` (`NotesStore`, `serveStore` in
+`notes/store.ts`): it owns the tables, keys rows by thing id, reads through named queries, writes one transaction each,
+and checks no caller. An id, a key, a time or a kind name is its brand's schema from `/v1` (`ThingId`, `WorkspaceId`,
+`PartyKey`, `EpochMs`, `KindName`; your own `NoteId` from `str<NoteId>()`, its brand named `<name>.<noun>` so no other
+plugin's id passes for it, names.md "Ids, keys and fields"); the rest are plain `str()`, `int()`, `num()`, `bool()`,
+`opt(…)` or `json(…)`. Columns carry no bounds or patterns (argument schemas check them). Keys and conditions are
+checked by brand: `tx.get(rows, { notebook, note })` with the two swapped, or `eq(n.notebook, workspace)`, doesn't
+compile (a condition takes its column's type; name a wider one to compare as it: `inArray<ThingId>(r.machine, things)`).
 
 ```ts
-export type NoteId = Brand<string, "p4.notes.note">; // the plugin's own id, named <name>.<noun>
+export type NoteId = Brand<string, "pi.notes.note">; // the plugin's own id, named <name>.<noun>
 export const NoteId = str<NoteId>();
 const Rows = notesPlugin.table("rows", { version: 1,
 	columns: { notebook: NotebookId, note: NoteId, text: str(), writtenAt: EpochMs, author: json(Caller, { version: 1 }) },
@@ -205,7 +207,7 @@ host.serve(NotesStore, (_params, self) => {
 });
 ```
 
-**`thingServer`** registers the kind and serves one object per thing and caller (`notes/server.ts:32-64`). The things
+**`thingServer`** registers the kind and serves one object per thing and caller (`notes/server.ts`). The things
 layer admits; `implement` only reads and writes. Its `thing` and the hooks' come typed as the kind's
 (`IdOf<typeof NotesKind>`, aliased `NotebookId` beside the kind), so one kind's id can't reach another's store.
 
@@ -245,7 +247,7 @@ thingServer(host, NotesKind, {
 - **No access check** in `implement`: what is not granted does not exist on the object. Only a method naming
   *another* thing (a machine) checks the caller there: `givesTo(self, workspace, caller)` or `things.answerOf(…)`.
 - **Shared connections stay shared** (the store or a host-lifetime object); a native is owned with `self.open(open,
-  close)` (`runner/server.ts:10-22`).
+  close)` (`runner/server.ts`).
 
 ## 4. Making, workspace kinds, interfaces
 
@@ -257,9 +259,26 @@ set per place. To put a kind first in "+ New" at a place, contribute it to `Reco
 self.contribute(Recommended, [{ place: Project, app: CodingApp, kinds: [NotesKind] }]);   // web.tsx; no app: every app
 ```
 
-A kind whose input needs a form registers it (`thingPage`'s or `workspacePage`'s `Make`): it gets `MakeProps` (the
-add sheet's name field to render first, the submit's label and whether it is held, the thing it overrides for Override
-here) and hands the input to `onReady`; the sheet makes with it, one form and one Make.
+A kind whose input needs a form registers it (`thingPage`'s or `workspacePage`'s `Make`): it gets `MakeProps` (whether
+a make is out, the thing it overrides for Override here) and draws only its rows, as its Settings part does; the add
+sheet draws the name (the title, renamed in place) and the one Make. At each change the form tells the sheet how it
+stands through `onState`: ready with its input, missing something (the line shown over Make), or waiting on what it
+reads. A kind without a form is made at once, named by its kind's title:
+
+```tsx
+function PosterMake({ onState }: MakeProps<{ title: string }>) {
+	const [title, setTitle] = useState("");
+	useEffect(() =>
+		onState(title === "" ? { kind: "missing", line: "Give it a title." } : { kind: "ready", input: { title } }),
+	);
+	return (
+		<RowList>
+			<InputRow label="Title" onChange={setTitle} value={title} />
+		</RowList>
+	);
+}
+```
+
 A form that overrides starts from the thing it overrides through `useOverriddenStart` (`/v1/web`): it holds the thing,
 keeps the first value read (also once the place goes quiet under the open sheet), and gives the kind's first values
 where the thing can't be read from the start, so the form is never blank:
@@ -287,13 +306,14 @@ workspaceServer(host, Project, {
 A workspace's own state lives in things it is made with (`things` in `making`'s answer, one commit; `fixed: true`:
 never removed or moved). Any non-leaf place may hold it; `Recommended` says where it is offered first.
 
-**Interfaces** are one contract many kinds implement (`environments/contract.ts:18-43`): the owner declares it
-(`<plugin>Plugin.interface`) and registers it (`thingInterface`); a kind declares `implements`; consumers hold through
-it, never naming a kind (`thingAs` on the server, `useThingAs` on the page, `thingHarness(self, Interface, part)`).
+**Interfaces** are one contract many kinds implement (`MachineV1` and `ThisDevice` in `environments/contract.ts`): the
+owner declares it (`<plugin>Plugin.interface`) and registers it (`thingInterface`); a kind declares `implements`;
+consumers hold through it, never naming a kind (`thingAs` on the server, `useThingAs` on the page, `thingHarness(self,
+Interface, part)`).
 
 Interface names are reserved in the kind; a plain interface member stays plain; a kind adds no members to an
 interface tick. Native code goes through the owner's registries keyed by kind
-(`environments/contract.server.ts:114-118`).
+(`MachineHosts` in `environments/contract.server.ts`).
 
 ## 5. Messages, refusals, routes
 
@@ -318,7 +338,7 @@ reach an error, log or state. Tests assert the code and the key.
 **Routes** carry bytes a browser reads or sends directly (downloads, uploads, streams); everything else is a member.
 Contribute `Http`'s `routes` from `contribute(host, <plugin>Plugin.id("<route>"), …)` (`sign-in/providers.ts`); a
 handler answers an `HttpResponse` (`json`, `bytes`, `error`). A plugin's routes live under `/x/<name>/`
-(`/x/p4.notes/export`), made by `<plugin>Plugin.route(path)`; the base's own stay under `/_p4/`. A route about a
+(`/x/pi.notes/export`), made by `<plugin>Plugin.route(path)`; the base's own stay under `/_p4/`. A route about a
 thing reads `request.query` as the trust boundary it is, holds the thing **as the person**
 (`ctx.get(Kind.contract, { workspace, thing })`: admission applies), answers 403 when the member is absent, and ends a
 body the moment the hold loses it (`abortWhenLost(ref, member, controller, ctx)`, `/v1/server`). Every way out releases what
@@ -399,8 +419,8 @@ no flag parameters, tagged unions, casts with their why). Also:
 
 ## 8. Latency and cost
 
-- A change costs what it changed: keep unchanged row objects (`mapShared`, `notes/server.ts:157-164`); equal derived
-  arguments keep a query.
+- A change costs what it changed: keep unchanged row objects (`mapShared`, `namedBy` in `notes/server.ts`); equal
+  derived arguments keep a query.
 
 ## 9. Footguns
 
@@ -470,27 +490,29 @@ await ctx.get(Workspace, { workspace: ids.workspace("w1") });
 ## 10. Reference code
 
 Under `apps/p4/plugins/`.
-- **notes**: `contract.ts:68-105`, `store.ts:36-150`, `server.ts:32-64` (`thingServer`), `server.ts:88-109` (a list
-  per caller with joined names), `server.ts:115-143` (a page read now), `messages.ts:12-37`, `web.tsx:12-29`.
-- **tools**: `contract.ts:16-54` (a switch as state: `disabled`, Read for all, Use for agents, Edit per party, `seed`,
-  `override`), `server.ts:16-85` (a store keyed by the thing, `making` and `deleted`).
-- **environments**: `contract.ts:18-43` (an interface, a kind implementing it), `contract.server.ts:43-88` (a
-  cross-plugin rule), `machines.ts:27-76` (constant admissions over `givesTo`), `keeper.ts:117-270` (native connections
+- **notes**: `contract.ts` (`NotesKind`), `store.ts` (`NotesStore`, `serveStore`), `server.ts` (`thingServer`;
+  `notesList`, a list per caller with joined names; `pageOf`, a page read now), `messages.ts`, `web.tsx`.
+- **tools**: `contract.ts` (`CodingToolsKind`: a switch as state, `disabled`, Read for all, Use for agents, Edit per
+  party, `seed`, `override`), `server.ts` (`CodingToolsStore`, a store keyed by the thing, `making` and `deleted`).
+- **environments**: `contract.ts` (`MachineV1`, an interface; `ThisDevice`, a kind implementing it),
+  `contract.server.ts` (`machineAnswer`, `checkMachine`: a cross-plugin rule), `machines.ts` (`serveMachines`, constant
+  admissions over `givesTo`), `keeper.ts` (`Keeper`: native connections
   shared by every caller, kept and dropped by entry identity, callers waiting as removable waiters).
-- **secrets**: `contract.server.ts:26-63` (plaintext zeroed in `finally`), `server.ts:133-246` (pending write and
-  startup recovery), `server.ts:255-305` (persisted-value and key-custodian trust boundaries).
-- **sign-in**: `mine.ts:11-41` (a person's own list), `sign-ins.ts:161-183` (a timed job off a live query).
-- **backup**: `store.ts:291-310` (field-by-field comparison), `targets.ts:43-69`, `:81-96` (an extension registry
-  with a schema per type).
+- **secrets**: `contract.server.ts` (`withSecret`: plaintext zeroed in `finally`), `server.ts` (`put`, `recoverWrites`:
+  pending write and startup recovery; `requiredBinding`, `requiredRow`, `requiredVault`: persisted-value and
+  key-custodian trust boundaries).
+- **sign-in**: `mine.ts` (`serveMine`, a person's own list).
+- **backup**: `store.ts` (`sameState`, field-by-field comparison), `targets.ts` (`BackupTargets`, `serveTargets`: an
+  extension registry with a schema per type).
 
 ## 11. Don't copy
 
-- `environments/worker.ts:137-155`, `environments/hosts.ts:13-17`, `providers/registries.ts:11-29`,
-  `backup/targets.ts:71-79`: hand-made keyed compose (footgun above).
-- `providers/session-models.ts:303-315`: a caller built by hand (use `callerOfPrincipal`) and `now[ws] === undefined`
-  (a prototype key passes; use `Object.hasOwn`).
-- History in comments, also in the model files: `notes/messages.ts:1`, `notes/worker.ts:6`,
-  `notes/test/server.test.ts:490`, backup's headers, `runner/local-runner.ts:4`.
+- `environments/worker.ts` (`envsByKind`), `environments/hosts.ts` (`byKind`), `providers/registries.ts` (`firstByKey`),
+  `backup/targets.ts` (`BackupTargets`' compose): hand-made keyed compose (footgun above).
+- `providers/session-models.ts` (`admitPresent`): a caller built by hand (use `callerOfPrincipal`) and `now[ws] ===
+  undefined` (a prototype key passes; use `Object.hasOwn`).
+- History in comments, also in the model files: the head of `notes/messages.ts` ("decision 65"), the backup plugin's
+  file heads (issue keys).
 
 ## 12. Read next
 

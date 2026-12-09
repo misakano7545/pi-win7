@@ -2,12 +2,12 @@
 // `Composer`, `SenderLine`), code mode's tool card, the registries of its extension points (`EntryRenderers`,
 // `ToolCards`, `ComposerParts`: one entry per entry kind, tool name and part, the first by plugin name, a second
 // reported), the registry of what plugins add to a session view (`SessionParts`, in plugin order, each part once), the
-// session's own view (`p4.transcript.session`, on sessions only), and its texts. What its parts share for the page's
+// session's own view (`pi.transcript.session`, on sessions only), and its texts. What its parts share for the page's
 // life lives here, in the facet (a reload of the plugin starts it over): the models of the held conversations, the
 // measured heights of the 8 conversations shown last, the rows' estimator.
 
 import { defineFacet, SessionWorkspace, Translations } from "@earendil-works/p4/v1";
-import { Components, componentOf, toolCard, workspaceView } from "@earendil-works/p4/v1/web";
+import { Components, componentOf, ForumIcon, pluginTitle, toolCard, workspaceView } from "@earendil-works/p4/v1/web";
 import { collectedByKey } from "../things/collect.ts";
 import { CODEMODE_TOOL } from "./cards.ts";
 import { codemodeWords } from "./codemode-card.ts";
@@ -34,6 +34,7 @@ import { KeptHeights } from "./list/heights.ts";
 import { FRAMES } from "./live-store.ts";
 import { MessageSenderLine } from "./message-sender.tsx";
 import { messages } from "./messages.ts";
+import { transcriptPlugin } from "./plugin.ts";
 import { ScriptDetail } from "./script-detail.tsx";
 import { SessionComposerView } from "./session-composer.tsx";
 import { composedSessionParts } from "./session-parts.ts";
@@ -41,6 +42,7 @@ import { SessionScreen } from "./session-view.tsx";
 import { type TranscriptParts, TranscriptView } from "./transcript-view.tsx";
 
 export default defineFacet((host, self) => {
+	pluginTitle(self, { plugin: transcriptPlugin.name, title: messages.message("plugin"), Icon: ForumIcon });
 	host.serve(EntryRenderers, {
 		compose: (table, { report }) => collectedByKey<EntryRendererEntry>(table, (entry) => entry.kind, report),
 	});

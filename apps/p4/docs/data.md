@@ -31,7 +31,7 @@ exceptions were two renames of every built-in name in place, each deploy startin
 names): [ERNDL-1539 Names: every declared name is `<package>.<name>`, checked at
 registration](https://linear.app/earendil/issue/ERNDL-1539) (`notes.notes` to `@earendil-works/p4-notes.notes`) and
 [ERNDL-1542 Plain plugin names and Chord's plugin layout (several plugins per repo, shared
-package.json)](https://linear.app/earendil/issue/ERNDL-1542) (to `p4.notes.notes`; [target-api.md](target-api.md) §2
+package.json)](https://linear.app/earendil/issue/ERNDL-1542) (to `pi.notes.notes`; [target-api.md](target-api.md) §2
 "Names", §23). Since then every stored change bumps its version again.
 
 ## A table: `evolveTable`
@@ -61,7 +61,8 @@ The edits, in the order the editor's types enforce (`packages/chord/src/store/ta
 
 - One `evolveTable` per version. Keep every version in code and never change a shipped step: a store or backup of any
   older version replays them all.
-- A key column can only be renamed; a different key is a new table: plan it on the issue.
+- A key column can only be renamed; a different key is a new table whose rows code of your own moves: a design
+  question, settled before building.
 - Runnable: `packages/chord/test/examples/22-migrations.ts` (rename, add, `rows`, drop, index over two deployments).
 
 ## A `json` column or a document
@@ -113,20 +114,24 @@ thingServer(host, NoteKind, {
   arguments old to current, a removed method's `{ call }`), or `"refuse"`s that version.
 - A plain member becoming given (or the reverse), or a params change, is a new history base: holders of the old one
   wait `contract_mismatch`. Decide in version 1 what each tick gives ([plugins.md](plugins.md) §2).
-- A new `input` must still accept pending makes' stored input (new fields optional).
+- A new `input` must still accept pending makes' stored input (new fields optional). Only a kind with a `made`
+  stores its input (with each pending make, for the `made` job); one gaining a `made` starts storing it from that
+  version on (the session's agent kind at version 2: its version 1 stored none, so nothing migrated).
 - Rules: [target-api.md](target-api.md) §4 "Older holders" and §23; Chord `design.md` §27.
 
 ## A contract's version
 
 A `local` or `remote` contract's `version` is the wire's: a member change bumps it (or `evolve`s it, with
 `accepts`); holders of the old one wait `contract_mismatch`. Nothing stored migrates with it: bumping `NotesStore`
-migrates no note, and a table changed beside it still needs `evolveTable`.
+migrates no note, and a table changed beside it still needs `evolveTable`. A registry's `version` is the same kind of
+bump: a value whose shape changes (`pi.server-runtime`'s `home` replacing `workRoot`, a machine kind's connector giving
+its `home`) is a new version, so a reader or contributor built against the old one is never bound.
 
 ## The test every change needs
 
 Write rows with the old definition, close the store, open it with the new code, and read them back. Here notes'
 version 2 adds `pinned` (`evolveTable(RowsV1, (t) => t.add("pinned", bool({ default: false })))`); this one
-type-checks and passes (on main, the things store's `p4.things.invites` version 2 has one:
+type-checks and passes (on main, the things store's `pi.things.invites` version 2 has one:
 `plugins/things/test/people.test.ts`, "an old store's invite links"):
 
 ```ts

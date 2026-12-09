@@ -26,15 +26,20 @@ import type {
 	WorkspaceId,
 } from "@earendil-works/p4/v1";
 import type { AccessRules, GroupMeeting, Who } from "./access-rules.ts";
+import { type AllGroupsSource, allGroups } from "./all-groups.ts";
+import { type AllPeopleSource, allPeople } from "./all-people.ts";
 import type { Caches, PersonLine, RoleLine, ThingLine } from "./caches.ts";
 import { type Caller, NO_KIND, type Party, partyKey, partyOf, type Source } from "./contract.ts";
-import { type InviteLinksSource, inviteLinks } from "./invite-links.ts";
+import { type AllLinksSource, allInviteLinks, type InviteLinksSource, inviteLinks } from "./invite-links.ts";
 import { labelled, labelOf } from "./labels.ts";
 import {
 	LinkRowOrder,
 	type ManagedRow,
 	ManagedRowOrder,
 	PickerRowOrder,
+	PiGroupRowOrder,
+	PiLinkRowOrder,
+	PiPersonRowOrder,
 	type ShareBy,
 	type ShareRow,
 	ShareRowOrder,
@@ -264,7 +269,7 @@ export function managedRow(r: ListReads, here: Here, thing: ThingId, filter: Thi
 /**
  * Thing `thing` as the caller of `here` may manage it without being let in on it (target §14): available there or
  * hidden there (a Hide holder's), shown by `filter`, of a kind with ticks at all, and with an action on it there: Move
- * (it lives here, not fixed), Hide (from above, not of an `override` kind; showing a hidden one, any kind), or Share
+ * (it lives here, not fixed), Hide (from above: hiding a shown one or showing a hidden one), or Share
  * (as its write accepts it, `sharesThing`).
  */
 function bareAt(
@@ -281,12 +286,11 @@ function bareAt(
 	if (hidden && !here.own.ticks.includes("hide")) return undefined;
 	const row = r.c.things.get({ thing });
 	if (row === undefined || !shows(r, here, filter, row.kind, given.at)) return undefined;
-	const kinds = r.kinds();
-	const table = kinds.tableOf(row.kind);
+	const table = r.kinds().tableOf(row.kind);
 	if (table.rungs.people.admin.size === 0 && table.rungs.agents.admin.size === 0) return undefined;
 	const ticks = here.own.ticks;
 	const move = given.at === here.workspace && !row.fixed && ticks.includes("move");
-	const hide = given.at !== here.workspace && ticks.includes("hide") && (hidden || !kinds.overrides(row.kind));
+	const hide = given.at !== here.workspace && ticks.includes("hide");
 	const share = !move && !hide && !hidden && sharesThing(r, here, thing, given);
 	return move || hide || share ? { row, at: given.at, hidden } : undefined;
 }
@@ -577,6 +581,9 @@ export type ComputedSource =
 	| ({ readonly list: "things" | "managed"; readonly workspace: WorkspaceId; readonly asker: Caller } & ThingsFilter)
 	| { readonly list: "share"; readonly workspace: WorkspaceId; readonly asker: Caller; readonly thing: ThingId | "" }
 	| ({ readonly list: "links" } & InviteLinksSource)
+	| ({ readonly list: "allLinks"; readonly workspace: WorkspaceId } & AllLinksSource)
+	| ({ readonly list: "allGroups"; readonly workspace: WorkspaceId } & AllGroupsSource)
+	| ({ readonly list: "allPeople"; readonly workspace: WorkspaceId } & AllPeopleSource)
 	| ({ readonly list: "picker" } & PickerSource);
 
 /**
@@ -614,6 +621,28 @@ export function rowsSpecOf(r: ListReads, source: ComputedSource): RowsSpec<Schem
 				order: LinkRowOrder,
 				compute: () => inviteLinks(r, source),
 				// Asked again whole, never patched by key (`world.ts`).
+				keyed: undefined,
+			};
+		case "allLinks":
+			return {
+				...base,
+				order: PiLinkRowOrder,
+				compute: () => allInviteLinks(r, source),
+				// Asked again whole, never patched by key (`world.ts`).
+				keyed: undefined,
+			};
+		case "allGroups":
+			return {
+				...base,
+				order: PiGroupRowOrder,
+				compute: () => allGroups(r, source),
+				keyed: undefined,
+			};
+		case "allPeople":
+			return {
+				...base,
+				order: PiPersonRowOrder,
+				compute: () => allPeople(r, source),
 				keyed: undefined,
 			};
 		case "picker":

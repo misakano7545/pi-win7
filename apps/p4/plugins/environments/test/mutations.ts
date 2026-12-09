@@ -1,7 +1,7 @@
 // The mutation check (testing.md rule 12; `test/mutate.ts`) for the environments plugin's rules: the machine interface
 // and This device, the machine rule, the machine picker's projection, the worker's environments and part, `Location`'s
-// full path, the keeper of machine connections and This device's modes. Its daemon cases need `P4_PI_ENV_DAEMONS` (a
-// copy has no cargo build).
+// full path, the keeper of machine connections and This device's modes, and a machine's home. Its daemon cases need
+// `P4_PI_ENV_DAEMONS` (a copy has no cargo build).
 // Run by hand (through `heavy.sh test`), not by `npm test`:
 //   node --conditions=source --disable-warning=ExperimentalWarning plugins/environments/test/mutations.ts
 
@@ -17,6 +17,7 @@ const KEEPER = [`${E}/test/keeper.test.ts`];
 const LOCAL_MODE = [`${E}/test/local-mode.test.ts`];
 const THIS_DEVICE = [`${E}/test/this-device.test.ts`];
 const LOCATION = ["plugins/harness/test/contract.test.ts"];
+const HOSTS = [`${E}/test/hosts.test.ts`];
 
 /** The mutations, one per rule. */
 const MUTATIONS: readonly Mutation[] = [
@@ -310,8 +311,8 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "with no environment the prompt says no machine is available",
 		file: `${E}/worker.ts`,
-		find: "if (env === undefined) return NO_MACHINE;",
-		replace: "if (env === undefined) return undefined;",
+		find: "\t\t\t\treturn kept ?? NO_MACHINE;\n",
+		replace: "\t\t\t\treturn kept;\n",
 		tests: WORKER,
 	},
 	{
@@ -356,6 +357,45 @@ const MUTATIONS: readonly Mutation[] = [
 		find: 'str<FolderPath>({ min: 1, max: 4096, pattern: "^/" })',
 		replace: "str<FolderPath>({ min: 1, max: 4096 })",
 		tests: LOCATION,
+	},
+	{
+		rule: "a machine's home is its kept host's",
+		file: `${E}/keeper.ts`,
+		find: "?.home ??",
+		replace: "?.home &&",
+		tests: KEEPER,
+		fails: "the box's home",
+	},
+	{
+		rule: "This device's home is the server option's",
+		file: `${E}/this-device.ts`,
+		find: "{ env: envs.at(ROOT), home, hidden: [dataDir], platform: PLATFORM }",
+		replace: "{ env: envs.at(ROOT), home: dataDir, hidden: [dataDir], platform: PLATFORM }",
+		tests: HOSTS,
+		fails: "This device's home: the server option's",
+	},
+	{
+		rule: "the machine kinds' connectors are version 2 (a host has its home)",
+		file: `${E}/contract.server.ts`,
+		find: "// 2: a connector's host has `home`.\n\t{ version: 2 },",
+		replace: "{ version: 1 },",
+		tests: RULE,
+		fails: "no version 1 connector",
+	},
+	{
+		rule: "the keeper's registry is version 2 (a reached host has its home)",
+		file: `${E}/contract.server.ts`,
+		find: "// 2: a reached host has `home`.\n\tversion: 2,",
+		replace: "version: 1,",
+		tests: RULE,
+		fails: "the reader waiting",
+	},
+	{
+		rule: "the machine line shown last stays while the conversation's machine still loads (kv-audit F3)",
+		file: `${E}/worker.ts`,
+		find: '? shownText(shown, "machine") : undefined',
+		replace: "? undefined : undefined",
+		tests: [`${E}/test/worker.test.ts`],
 	},
 ];
 

@@ -496,7 +496,7 @@ describe("the always-installed extensions", () => {
 		// fitting; one added later appends, image fitting moving back behind it.
 		assert.deepEqual(
 			(await extensions(harness)).map(({ name }) => name),
-			["codemode", "p4.harness.inputs", "p4.things.agent", "test.first", "test.later", "fit-images"],
+			["codemode", "pi.harness.inputs", "pi.things.agent", "test.first", "test.later", "fit-images"],
 		);
 		given!.set([]);
 		await eventually(
@@ -1723,7 +1723,7 @@ describe("reloads while in use", () => {
 		world = await toolsWorld({ waits: false });
 		const harness = await world.harness(context);
 		const before = (await extensions(harness)).map(({ name }) => name).sort();
-		await world.reload("p4.things", context);
+		await world.reload("pi.things", context);
 		const id = await submitRun(harness, "r-things");
 		assert.equal(await settled(harness, id), "done");
 		// The same extensions (the things plugin's own contributed anew by its reload, so installed in a new place).
@@ -2047,7 +2047,7 @@ describe("the ready bound", () => {
 });
 
 /** The runner plugin on the worker: it stops the worker once idle for its idle time. */
-const RUNNER = { name: "p4.runner", facet: runnerWorker };
+const RUNNER = { name: "pi.runner", facet: runnerWorker };
 
 /** A task that sleeps until its input (an epoch time), then ends. */
 const SleepUntil = defineTask<number, { phase: "sleep" } | { phase: "end" }, null>({
@@ -2961,6 +2961,59 @@ describe("a tool's environment", () => {
 	});
 });
 
+describe("a run's location (ERNDL-1417)", () => {
+	it("stays where the run started for its later tool calls; the next run starts where the conversation was moved", async () => {
+		const Files = testNames.thing("files", { version: 1, ticks: {}, input: obj({}) });
+		const START = { machine: ids.thing("box", MachineV1), folder: ids.folder("/start") };
+		const MOVED = { machine: ids.thing("box", MachineV1), folder: ids.folder("/moved") };
+		// Each call's environment: its folder as its id and working folder (no tool here reads a file).
+		const seen: (string | undefined)[] = [];
+		// Where the harness says the main conversation works, as each call saw it.
+		const said: (string | undefined)[] = [];
+		const where = defineTool({
+			name: "where",
+			direct: true,
+			description: "Where this call runs.",
+			parameters: obj({}),
+			execute: async (_args, api) => {
+				seen.push(api.env?.cwd);
+				said.push((await world!.harness(context)).locations.value[MAIN_CONVERSATION]?.folder);
+				// The first call moves the session: its run's later calls stay.
+				if (seen.length === 1) world!.settle({ ...SETTINGS, location: MOVED });
+				return { output: [{ type: "text", text: "ok" }] };
+			},
+		});
+		world = await harnessWorld(context, {
+			holding: holdingOf({ [ModelProviderKind.name]: [PROVIDER], [Files.name]: [] }),
+			settings: { ...SETTINGS, location: START },
+			facets: [
+				partFacet("test.files", Files, () => ({
+					tools: [where],
+					env: (location) => ({ id: location.folder, cwd: location.folder }) as never,
+				})),
+			],
+		});
+		const harness = await world.harness(context);
+		const call = fauxAssistantMessage([fauxToolCall("where", {})], { stopReason: "toolUse" });
+		FAUX.setResponses([
+			call,
+			call,
+			fauxAssistantMessage([fauxText("ok")]),
+			call,
+			fauxAssistantMessage([fauxText("ok")]),
+		]);
+		const first = await harness.submit(undefined, { text: "one", requestId: "run-1", author: SENDER }, context);
+		assert.equal(await settled(harness, first), "done");
+		assert.deepEqual(seen, ["/start", "/start"], "the run under way keeps its folder after the move");
+		assert.deepEqual(said, ["/start", "/start"], "`locations` names the run's pinned folder while it runs");
+		// The run ended: its pin went, so the conversation works where it is wanted.
+		await until(harness.locations, (now) => now[MAIN_CONVERSATION]?.folder === "/moved", within("unpinned", context));
+		const second = await harness.submit(undefined, { text: "two", requestId: "run-2", author: SENDER }, context);
+		assert.equal(await settled(harness, second), "done");
+		assert.deepEqual(seen, ["/start", "/start", "/moved"], "the next run starts in the new folder");
+	});
+});
+
 /** Lets `ms` pass (a test's settling time, never a gate on work). */
 const settledFor = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -3120,7 +3173,7 @@ describe("the pair across a hand-over (Unit A review r1547a)", () => {
 		watch.start(async (call) => {
 			if (call.kind === "value") states.push(call.value.kind);
 		});
-		const reloading = world.sessions!.n.world.reload("p4.things", context);
+		const reloading = world.sessions!.n.world.reload("pi.things", context);
 		await until(world.pair!.here.state, (state) => state.kind !== "live", within("the pair loading", context));
 		// The parts are withdrawn while the pair is loading; a submit now waits until they are given again (the settings'
 		// model waits for its provider, a part's).
@@ -3215,7 +3268,7 @@ describe("a pair only loading keeps its give, for a bounded time", () => {
 		const id = await w.run("r-reload");
 		await w.entered();
 		// The things plugin reloads on the server: `here` goes `loading`, the tool returns, the next request follows.
-		const reloading = world!.sessions!.n.world.reload("p4.things", context);
+		const reloading = world!.sessions!.n.world.reload("pi.things", context);
 		assert.equal(await settled(w.harness, id), "done", "the run's next request had its model");
 		await reloading;
 		assert.ok(

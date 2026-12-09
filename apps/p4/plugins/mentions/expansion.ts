@@ -10,9 +10,11 @@
 // fits them to the model). Nothing here runs inside a Durable commit.
 
 import {
+	agentKind,
 	awaitWithContext,
 	BACKGROUND_CONTEXT,
 	type Context,
+	type ConversationKey,
 	checkValue,
 	type EpochMs,
 	type ExpandedMention,
@@ -26,7 +28,7 @@ import {
 	reportError,
 	withCancel,
 } from "@earendil-works/p4/v1";
-import { SessionHarness, WorkerRuntime } from "@earendil-works/p4/v1/worker";
+import { type OpenHarness, SessionHarness, type SessionObjects, WorkerRuntime } from "@earendil-works/p4/v1/worker";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import {
 	type Budget,
@@ -44,10 +46,10 @@ export const MENTION_BUDGET: Budget = { bytes: 50 * 1024, lines: 2_000, images: 
 /** What one input's mentions may add together: text bytes (their blocks' own text too), images, mentions read. */
 export const INPUT_BUDGET = { bytes: 200 * 1024, images: 4, mentions: 20 } as const;
 
-/** Counts the mentions whose type's `expand` ran (`p4.mentions.expansions`). */
+/** Counts the mentions whose type's `expand` ran (`pi.mentions.expansions`). */
 const EXPANSIONS = mentionsPlugin.id("expansions");
 
-/** Counts the mentions placed cut (`p4.mentions.cut`). */
+/** Counts the mentions placed cut (`pi.mentions.cut`). */
 const CUTS = mentionsPlugin.id("cut");
 
 /** The fixed reasons a mention failed for: the model reads them, so never an error's own words. */
@@ -57,6 +59,24 @@ const BROKEN = "it could not be read";
 
 /** Why a mention's expansion was cut short: the send's deadline passed. */
 const PAST_DEADLINE = new Error("mentions: the send's deadline passed");
+
+/**
+ * Where a mention sent to `conversation` is read, with the open harness `open` and its `objects` (see `ExpandAt`): the
+ * conversation's tools' place is asked for when a type needs it, never before.
+ */
+export function expandAt(open: OpenHarness, objects: SessionObjects, conversation: ConversationKey): ExpandAt {
+	return {
+		objects,
+		conversation,
+		tools: async (context) => {
+			// One read of the location: the environment is asked for that very place.
+			const location = await open.location(conversation, context);
+			if (location === undefined) return undefined;
+			const env = await open.env(location, context);
+			return env === undefined ? undefined : { location, env };
+		},
+	};
+}
 
 /** Serves `Expansion` on the session's worker. */
 export function serveExpansion(host: FacetHost<P4Principal>): void {
@@ -76,7 +96,8 @@ export function serveExpansion(host: FacetHost<P4Principal>): void {
 						throw invalid("args", `mentions: a ${type} mention names nothing valid: ${error}`);
 				}
 				// Called inside the harness's submit, once it is ready: no objects means no holding came in time.
-				const objects = harness.value?.objects;
+				const open = harness.value;
+				const objects = open?.objects;
 				const read = Math.min(mentions.length, INPUT_BUDGET.mentions);
 				// Each mention read gets its share of the input's bytes: the types' work is the input's budget, not 20
 				// mentions' each.
@@ -87,12 +108,12 @@ export function serveExpansion(host: FacetHost<P4Principal>): void {
 				// The mentions read: the first 20; the rest are placed `over`.
 				const first = mentions.slice(0, read);
 				const expanded =
-					objects === undefined
+					open === undefined || objects === undefined
 						? first.map((): Expanded => ({ kind: "failed", reason: NOT_READY }))
 						: await expandAll(
 								first,
 								entries,
-								{ at: { objects, conversation }, host: runtime.value.host },
+								{ at: expandAt(open, objects, conversation), host: runtime.value.host },
 								budget,
 								deadline,
 								ctx,
@@ -150,7 +171,7 @@ async function expandOne(
 	bound: Context,
 	send: Context,
 ): Promise<Expanded> {
-	if (entry === undefined) return { kind: "failed", reason: `this Pi has no mention type ${mention.type}` };
+	if (entry === undefined) return { kind: "failed", reason: `this Pi has no mention type ${agentKind(mention.type)}` };
 	try {
 		// Checked against its type's schema (`expand`): a subject of the type's own.
 		const subject = mention.subject as JsonValue;
@@ -271,7 +292,8 @@ function attributesText(
 	const words = (value: string): string => (value.length > WORDS_MAX ? `${value.slice(0, WORDS_MAX)}…` : value);
 	const all: Attribute[] = [
 		["n", String(n)],
-		["type", sent.type],
+		// In agent form, as every name the agents read (a thing kind's type is the kind: its tools' namespace).
+		["type", agentKind(sent.type)],
 		...attributes,
 		["label", words(sent.label)],
 		...extra.map(([name, value]): Attribute => [name, words(value)]),

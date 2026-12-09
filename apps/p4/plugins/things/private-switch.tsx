@@ -1,17 +1,23 @@
-// Share's Private switch (target §11, §18), for a Share holder of a workspace: rows from above stop at a private place
-// (an Admin row from above still passes). Switching it on first shows who stops coming in (`leavingOnPrivate`: the
-// World's answer on each row, what it would keep were the place Private) and asks, waiting for the list rather than
-// saying "nobody" before it came; switching it off writes at once.
+// Share's Private switch (target §11, §18): a switch row with what it means under it, for a Share holder of a
+// workspace: rows from above stop at a private place (an Admin row from above still passes). Switching it on first
+// shows who stops coming in (`leavingOnPrivate`: the World's answer on each row, what it would keep were the place
+// Private) and asks, waiting for the list rather than saying "nobody" before it came; switching it off writes at once.
 
-import { Button, SelectionControlAndLabel, Stack, Switch, Text } from "@earendil-works/elanor-react";
 import type { ShareRow, WorkspaceId } from "@earendil-works/p4/v1";
-import { SheetFrame, useAction, useMessages, useWatch, useWorkspace } from "@earendil-works/p4/v1/web";
+import {
+	ConfirmSheet,
+	RowNote,
+	useAction,
+	useMessages,
+	useWatch,
+	useWorkspace,
+	ValueRow,
+} from "@earendil-works/p4/v1/web";
 import { useState } from "react";
-import { ActionError } from "./action-error.tsx";
-import { useDialog } from "./dialog.ts";
+import { ErrorLine } from "./error-line.tsx";
 import { page } from "./page-messages.ts";
-import styles from "./page-parts.module.css";
-import { usePartyLabel } from "./party-label.ts";
+import { usePartyLabel, usePartyMark } from "./party-label.ts";
+import { RowList, SwitchRow } from "./rows.tsx";
 import { leavingOnPrivate } from "./share-order.ts";
 import type { ShareTicks } from "./share-ticks.ts";
 
@@ -31,35 +37,29 @@ export function PrivateSwitch({
 	const info = useWatch(held.kind === "ready" ? held.ref.info : undefined);
 	const action = useAction();
 	const [asking, setAsking] = useState(false);
-	if (info?.present !== true) return null;
+	// Pi has nothing above it to keep out.
+	if (info?.present !== true || info.parent === null) return null;
 	return (
-		<Stack gap="xSmall">
-			<SelectionControlAndLabel
-				control={
-					<Switch.Root
-						checked={info.private}
-						data-things-private=""
-						disabled={action.pending}
-						onCheckedChange={(on) =>
-							on ? setAsking(true) : action.run((ctx) => share.setPrivate({ private: false }, ctx))
-						}
-					>
-						<Switch.Thumb />
-					</Switch.Root>
-				}
-			>
-				{t("privateLabel")}
-			</SelectionControlAndLabel>
-			<Text className={styles.hint} render={<span />}>
-				{t("privateHint")}
-			</Text>
-			<ActionError text={action.error} />
+		<>
+			<RowList>
+				<SwitchRow
+					checked={info.private}
+					data={{ "data-things-private": "" }}
+					description={t("privateHint")}
+					disabled={action.pending}
+					label={t("privateLabel")}
+					onChange={(on) =>
+						on ? setAsking(true) : action.run((ctx) => share.setPrivate({ private: false }, ctx))
+					}
+				/>
+			</RowList>
+			<ErrorLine text={action.error} />
 			{asking ? <PrivateConfirm onClose={() => setAsking(false)} rows={rows} share={share} /> : null}
-		</Stack>
+		</>
 	);
 }
 
-/** The confirm before going Private: who stops coming in, then Make private. */
+/** The question before going Private: who stops coming in, then Make private. */
 function PrivateConfirm({
 	rows,
 	share,
@@ -71,45 +71,38 @@ function PrivateConfirm({
 }) {
 	const { t } = useMessages(page);
 	const label = usePartyLabel();
-	const { sheet, open } = useDialog(onClose);
-	const action = useAction();
-	if (!open) return null;
 	const leaving = rows === undefined ? undefined : leavingOnPrivate(rows);
 	return (
-		<SheetFrame onClose={sheet.close} title={t("privateTitle")}>
-			<Stack data-things-private-confirm="" gap="small">
-				{leaving === undefined ? null : (
-					<Text>{leaving.length === 0 ? t("privateNobody") : t("privateLeaving")}</Text>
-				)}
-				{leaving === undefined || leaving.length === 0 ? null : (
-					<ul className={styles.rows}>
-						{leaving.map((row) => (
-							<li className={styles.row} data-things-private-leaving={row.partyKey} key={row.partyKey}>
-								{label(row.party, row.name)}
-							</li>
-						))}
-					</ul>
-				)}
-				<Text className={styles.hint}>{t("privateAdmins")}</Text>
-				<ActionError text={action.error} />
-				<Stack direction="row" gap="small">
-					<Button
-						data-things-private-go=""
-						disabled={leaving === undefined || action.pending}
-						onClick={() =>
-							action.run(async (ctx) => {
-								await share.setPrivate({ private: true }, ctx);
-								sheet.close();
-							})
-						}
-					>
-						{t("privateGo")}
-					</Button>
-					<Button hierarchy="secondary" onClick={sheet.close}>
-						{t("cancel")}
-					</Button>
-				</Stack>
-			</Stack>
-		</SheetFrame>
+		<ConfirmSheet
+			act={t("privateGo")}
+			danger={false}
+			data={{ "data-things-private-confirm": "" }}
+			onClose={onClose}
+			onConfirm={(ctx) => share.setPrivate({ private: true }, ctx)}
+			text={
+				leaving === undefined ? t("privateAdmins") : leaving.length === 0 ? t("privateNobody") : t("privateLeaving")
+			}
+			title={t("privateTitle")}
+		>
+			{leaving === undefined || leaving.length === 0 ? null : (
+				<RowList>
+					{leaving.map((row) => (
+						<PartyLeaving key={row.partyKey} name={label(row.party, row.name)} row={row} />
+					))}
+				</RowList>
+			)}
+			{leaving === undefined ? null : <RowNote>{t("privateAdmins")}</RowNote>}
+		</ConfirmSheet>
+	);
+}
+
+/** One who stops coming in: their mark and name. */
+function PartyLeaving({ row, name }: { readonly row: ShareRow; readonly name: string }) {
+	return (
+		<ValueRow
+			data={{ "data-things-private-leaving": row.partyKey }}
+			Icon={usePartyMark(row.party, name)}
+			label={name}
+		/>
 	);
 }

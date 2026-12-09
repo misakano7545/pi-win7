@@ -1,111 +1,150 @@
-// The coding plugin's own rail sections (target §20, "The rail"), contributions to `CodingRailSections` like any
-// plugin's: Active (order 10), the sessions below the rail's root that are working, failed or unread for the reader,
-// from the app's Selection, newest activity first, a page at a time, each opening through the view host (a Selection's
-// row names only its parent, so its address isn't known: one `Locate` per click), nothing (no heading either) while
-// there are none; and
-// Places (order 50), the tree from the rail's root: per level its things first with things on (living here, then from
-// above, greyed; the hidden ones folded for a Hide holder, "2 hidden"), then its places by name, each with its level
-// below while expanded, then its sessions newest first (with things on a session folds, its things below it). Rows
-// draw through `RailRowView`, so a replaced row look applies here too.
+// The coding plugin's own rail section (target §20, "The rail"), a contribution to `CodingRailSections` like any
+// plugin's: Places (order 50, no title), the tree from the rail's root: per level its sessions newest first (past the
+// model's first few, "N older" opens the rest in place, open by itself while the selected session is among them), then
+// its places by name, each with its level below while expanded; then with things on its things (living here; those from
+// above behind one fold, "▸ 3 from above", opening them in place, greyed; the hidden ones folded for a Hide holder,
+// "▸ 2 hidden"; with things on a session folds, its things below it); at the end the root's Archive, a fold opening its
+// archived places and sessions in place (each with Restore for a Move holder), read only while open. Rows draw through
+// `RailRowView`, so a replaced row look applies here too.
 
-import { Button, Heading, SideNavigation, Text } from "@earendil-works/elanor-react";
-import { type SelectionRow, SessionWorkspace, type WorkspaceId } from "@earendil-works/p4/v1";
+import { Button, IconButton, SideNavigation, Text } from "@earendil-works/elanor-react";
+import { SessionWorkspace, type WorkspaceId, withTicks } from "@earendil-works/p4/v1";
 import {
-	markOf,
-	type SessionMarkProps,
+	ArchiveIcon,
+	ChevronRightIcon,
+	ErrorLine,
+	ExpandLessIcon,
+	ExpandMoreIcon,
+	UnarchiveIcon,
 	useAction,
+	useArchived,
 	useErrorText,
 	useMessages,
-	useViewHost,
+	useNarrowViewport,
+	useWorkspace,
 } from "@earendil-works/p4/v1/web";
-import { type ComponentType, memo, useContext, useState } from "react";
+import { useState } from "react";
 import { type RailRow, RailRowView } from "./contract.web.ts";
 import { messages } from "./messages.ts";
 import styles from "./rail.module.css";
 import type { LevelThings, RailModel } from "./rail-model.ts";
-import { SessionMarks } from "./session-rows.tsx";
-
-/** The Active section, or nothing. */
-export function ActiveSection({ model }: { readonly root: WorkspaceId; readonly model: RailModel }) {
-	const { t } = useMessages(messages);
-	const action = useAction();
-	// The mark the frame took once for the rail (as the session rows' icons).
-	const Mark = useContext(SessionMarks);
-	const { active, selected } = model;
-	if (active.kind !== "ready" || active.rows.length === 0) return null;
-	return (
-		<SideNavigation.Root data-coding-active="">
-			<Heading className={styles.sectionTitle} level={3} size={6}>
-				{t("active")}
-			</Heading>
-			<SideNavigation.List>
-				{active.rows.map((row) => (
-					<ActiveRow key={row.row} Mark={Mark} row={row} selected={row.row === selected} />
-				))}
-			</SideNavigation.List>
-			{active.moreAfter ? (
-				<Button hierarchy="tertiary" onClick={() => action.run((ctx) => active.more(ctx))}>
-					{t("more")}
-				</Button>
-			) : null}
-		</SideNavigation.Root>
-	);
-}
-
-/** An active session: its mark beside a button opening it in the app; rendered again only when its row changes. */
-const ActiveRow = memo(function ActiveRow({
-	row,
-	selected,
-	Mark,
-}: {
-	readonly row: SelectionRow;
-	readonly selected: boolean;
-	readonly Mark: ComponentType<SessionMarkProps> | undefined;
-}) {
-	const host = useViewHost();
-	const unread = markOf(row) === "unread";
-	return (
-		<SideNavigation.Item data-coding-active-row={row.row}>
-			<div className={styles.line}>
-				{Mark === undefined ? null : <Mark row={row} />}
-				<Button
-					aria-current={selected ? "page" : undefined}
-					className={styles.rowButton}
-					data-coding-active-open=""
-					hierarchy="tertiary"
-					// The Selection's one kind is the session workspace kind: a row is a session, keyed by its workspace.
-					onClick={() => host.openTarget({ kind: "workspace", workspace: row.row as WorkspaceId })}
-				>
-					<span className={unread ? styles.unread : styles.name}>{row.name}</span>
-				</Button>
-			</div>
-		</SideNavigation.Item>
-	);
-});
 
 /** The Places section: the tree from the rail's root. */
 export function PlacesSection({ root, model }: { readonly root: WorkspaceId; readonly model: RailModel }) {
 	return (
 		<nav data-coding-places={root}>
 			<LevelView model={model} workspace={root} />
+			<ArchiveFold root={root} />
 		</nav>
+	);
+}
+
+/** The root's Archive: a fold that opens its archived places and sessions in place, read only while open. */
+function ArchiveFold({ root }: { readonly root: WorkspaceId }) {
+	const { t } = useMessages(messages);
+	const narrow = useNarrowViewport();
+	const [open, setOpen] = useState(false);
+	return (
+		<div data-coding-archive={open ? "open" : "folded"}>
+			<button
+				aria-expanded={open}
+				className={styles.plainRow}
+				data-coding-archive-fold=""
+				data-narrow={narrow ? "" : undefined}
+				onClick={() => setOpen(!open)}
+				type="button"
+			>
+				<ArchiveIcon />
+				<span className={styles.name}>{t("archive")}</span>
+				{open ? <ExpandLessIcon /> : <ExpandMoreIcon />}
+			</button>
+			{open ? <ArchivedRows root={root} /> : null}
+		</div>
+	);
+}
+
+/** The archived workspaces right below the root, by name, a page at a time; each with Restore for a Move holder. */
+function ArchivedRows({ root }: { readonly root: WorkspaceId }) {
+	const { t } = useMessages(messages);
+	const narrow = useNarrowViewport();
+	const action = useAction();
+	const archived = useArchived(root);
+	const held = useWorkspace(root);
+	const move = withTicks(held.kind === "ready" ? held.ref : undefined, "move");
+	if (archived.kind !== "ready") return null;
+	if (archived.rows.length === 0) return <Text className={styles.quiet}>{t("nothingArchived")}</Text>;
+	return (
+		<SideNavigation.Root data-coding-archived={root}>
+			<SideNavigation.List>
+				{archived.rows.map((row) => (
+					<SideNavigation.Item data-coding-archived-row={row.workspace} key={row.workspace}>
+						<div className={styles.line}>
+							<span className={`${styles.archived} ${styles.name}`}>{row.name}</span>
+							{move === undefined ? null : (
+								<IconButton
+									aria-label={t("restore", row.name)}
+									className={narrow ? styles.touch : undefined}
+									data-coding-restore={row.workspace}
+									density="compact"
+									hierarchy="tertiary"
+									onClick={() =>
+										action.run((ctx) =>
+											move.archiveWorkspace({ workspace: row.workspace, archived: false }, ctx),
+										)
+									}
+								>
+									<UnarchiveIcon />
+								</IconButton>
+							)}
+						</div>
+					</SideNavigation.Item>
+				))}
+				{archived.moreAfter ? (
+					<SideNavigation.Item>
+						<Button
+							className={styles.foldButton}
+							hierarchy="tertiary"
+							onClick={() => action.run((ctx) => archived.more(ctx))}
+						>
+							{t("moreArchived")}
+						</Button>
+					</SideNavigation.Item>
+				) : null}
+			</SideNavigation.List>
+		</SideNavigation.Root>
 	);
 }
 
 /** The rows of level `workspace`, once it is held (see the file's head). */
 function LevelView({ workspace, model }: { readonly workspace: WorkspaceId; readonly model: RailModel }) {
+	const { t } = useMessages(messages);
+	const [olderShown, setOlderShown] = useState(false);
 	const level = model.level(workspace);
 	if (level === undefined) return null;
+	const older = olderShown || level.older.some((row) => rowKey(row) === model.selected);
 	return (
 		<SideNavigation.Root data-coding-level={workspace}>
 			<SideNavigation.List>
-				{level.things === undefined ? null : <ThingRows model={model} things={level.things} />}
+				{/* One list, so a session crossing into or out of the newest few keeps its row (no remount). */}
+				{(older ? [...level.sessions, ...level.older] : level.sessions).map((row) => (
+					<WorkspaceItem key={rowKey(row)} model={model} row={row} />
+				))}
+				{level.older.length === 0 || older ? null : (
+					<SideNavigation.Item>
+						<Button
+							className={styles.foldButton}
+							data-coding-older={level.older.length}
+							hierarchy="tertiary"
+							onClick={() => setOlderShown(true)}
+						>
+							{t("older", level.older.length)}
+						</Button>
+					</SideNavigation.Item>
+				)}
 				{level.places.map((row) => (
 					<WorkspaceItem key={rowKey(row)} model={model} row={row} />
 				))}
-				{level.sessions.map((row) => (
-					<WorkspaceItem key={rowKey(row)} model={model} row={row} />
-				))}
+				{level.things === undefined ? null : <ThingRows model={model} things={level.things} />}
 			</SideNavigation.List>
 		</SideNavigation.Root>
 	);
@@ -138,11 +177,10 @@ function WorkspaceItem({ row, model }: { readonly row: RailRow; readonly model: 
 	);
 }
 
-/** A level's things: here, from above, the hidden ones folded; a line while they load or failed. */
+/** A level's things: here, then those from above and the hidden ones, each folded; a line while they load or failed. */
 function ThingRows({ things, model }: { readonly things: LevelThings; readonly model: RailModel }) {
 	const { t } = useMessages(messages);
 	const errorText = useErrorText();
-	const [unfolded, setUnfolded] = useState(false);
 	if (things.kind === "loading")
 		return (
 			<SideNavigation.Item>
@@ -152,34 +190,55 @@ function ThingRows({ things, model }: { readonly things: LevelThings; readonly m
 	if (things.kind === "failed")
 		return (
 			<SideNavigation.Item>
-				<Text className={styles.quiet} role="alert">
-					{`${t("thingsFailed")} ${errorText(things.error)}`}
-				</Text>
+				<ErrorLine text={`${t("thingsFailed")} ${errorText(things.error)}`} />
 			</SideNavigation.Item>
 		);
 	return (
 		<>
-			{[...things.here, ...things.above].map((row) => (
+			{things.here.map((row) => (
 				<SideNavigation.Item data-coding-item={rowKey(row)} key={rowKey(row)}>
 					<RailRowView model={model} row={row} />
 				</SideNavigation.Item>
 			))}
-			{things.hidden.length === 0 ? null : (
-				<SideNavigation.Item>
-					<Button
-						aria-expanded={unfolded}
-						className={styles.foldButton}
-						data-coding-hidden-fold=""
-						hierarchy="tertiary"
-						onClick={() => setUnfolded(!unfolded)}
-					>
-						{t("hiddenCount", things.hidden.length)}
-					</Button>
-				</SideNavigation.Item>
-			)}
-			{unfolded
-				? things.hidden.map((row) => (
-						<SideNavigation.Item data-coding-hidden={rowKey(row)} key={rowKey(row)}>
+			<FoldedRows fold="above" label={t("fromAboveCount", things.above.length)} model={model} rows={things.above} />
+			<FoldedRows fold="hidden" label={t("hiddenCount", things.hidden.length)} model={model} rows={things.hidden} />
+		</>
+	);
+}
+
+/** Rows behind one fold, "▸ label", opening them in place below it; nothing without rows. */
+function FoldedRows({
+	fold,
+	label,
+	rows,
+	model,
+}: {
+	readonly fold: "above" | "hidden";
+	readonly label: string;
+	readonly rows: readonly RailRow[];
+	readonly model: RailModel;
+}) {
+	const narrow = useNarrowViewport();
+	const [open, setOpen] = useState(false);
+	if (rows.length === 0) return null;
+	return (
+		<>
+			<SideNavigation.Item>
+				<button
+					aria-expanded={open}
+					className={styles.plainRow}
+					data-coding-things-fold={fold}
+					data-narrow={narrow ? "" : undefined}
+					onClick={() => setOpen(!open)}
+					type="button"
+				>
+					{open ? <ExpandMoreIcon /> : <ChevronRightIcon />}
+					<span className={styles.name}>{label}</span>
+				</button>
+			</SideNavigation.Item>
+			{open
+				? rows.map((row) => (
+						<SideNavigation.Item data-coding-folded={fold} data-coding-item={rowKey(row)} key={rowKey(row)}>
 							<RailRowView model={model} row={row} />
 						</SideNavigation.Item>
 					))

@@ -1,11 +1,13 @@
 // Things-owned secret records: pending-write recovery and final association with the owning Thing.
 
 import {
+	eq,
 	type FacetHost,
 	invalid,
 	type P4Principal,
 	query,
 	type Static,
+	type TableOf,
 	type ThingId,
 	type Tx,
 } from "@earendil-works/p4/v1";
@@ -16,13 +18,13 @@ import {
 	type ThingSecretRow,
 	ThingsStore,
 } from "./contract.server.ts";
-import { NOT_ARCHIVED, PendingSecrets, type Tables } from "./tables.ts";
+import { NOT_ARCHIVED, PendingSecretsV1, Secrets, type Tables } from "./tables.ts";
 
 type SecretBinding = Static<typeof ThingSecretRow>;
 type CommitResult = Static<typeof SecretCommitResult>;
 type ReserveResult = Static<typeof SecretReserveResult>;
 type ThingSecretPhase = "live" | "making" | "none";
-type ThingSecretTables = Pick<Tables, "things" | "secrets" | "pendingSecrets">;
+type ThingSecretTables = Pick<Tables, "things" | "secrets">;
 
 /** Serves the Things-owned record facade on `host`. */
 export function serveSecretRecords(host: FacetHost<P4Principal>): void {
@@ -41,7 +43,7 @@ export function serveSecretRecords(host: FacetHost<P4Principal>): void {
 	});
 }
 
-/** Moves secret metadata from pending to committed over one store object's tables. */
+/** Reserves and commits secret associations on the Things store's transaction line. */
 export class SecretRecordWrites {
 	readonly #tables: ThingSecretTables;
 	readonly #makingThingKind: (thing: ThingId) => string | undefined;
@@ -61,41 +63,37 @@ export class SecretRecordWrites {
 	async reserve(tx: Tx, write: SecretBinding): Promise<ReserveResult> {
 		const thingPhase = await this.#thingPhase(tx, write.thing);
 		if (thingPhase === "none") return CHANGED;
-		if (
-			(await tx.get(this.#tables.secrets, { token: write.token })) !== undefined ||
-			(await tx.get(this.#tables.pendingSecrets, { token: write.token })) !== undefined
-		) {
-			return COLLISION;
-		}
+		if ((await tx.get(this.#tables.secrets, { token: write.token })) !== undefined) return COLLISION;
 		this.#checkMaking(tx, write.thing, thingPhase);
-		tx.put(this.#tables.pendingSecrets, write);
+		tx.put(this.#tables.secrets, { ...write, committed: false });
 		return { kind: "reserved" };
 	}
 
 	/** Atomically promotes one exact pending write to its final record while its owner remains eligible. */
 	async commit(tx: Tx, write: SecretBinding): Promise<CommitResult> {
-		const pending = await tx.get(this.#tables.pendingSecrets, { token: write.token });
-		if (pending?.thing !== write.thing) return CHANGED;
+		const pending = await tx.get(this.#tables.secrets, { token: write.token });
+		if (pending?.thing !== write.thing || pending.committed) return CHANGED;
 		const thingPhase = await this.#thingPhase(tx, write.thing);
 		if (thingPhase === "none") return CHANGED;
-		if ((await tx.get(this.#tables.secrets, { token: write.token })) !== undefined) return COLLISION;
 		this.#checkMaking(tx, write.thing, thingPhase);
-		tx.delete(this.#tables.pendingSecrets, { token: write.token });
-		tx.put(this.#tables.secrets, write);
+		tx.update(this.#tables.secrets, { token: write.token }, { committed: true });
 		return { kind: "committed" };
 	}
 
 	/** Reads the first pending write; startup recovery releases it before reading the next. */
 	async pending(tx: Tx): Promise<SecretBinding | null> {
-		for await (const pending of tx.rows(this.#tables.pendingSecrets, query(PendingSecrets))) return pending;
+		const pending = query(Secrets)
+			.where((row) => eq(row.committed, false))
+			.orderBy((row) => row.thing, "asc");
+		for await (const { token, thing } of tx.rows(this.#tables.secrets, pending)) return { token, thing };
 		return null;
 	}
 
 	/** Releases one exact reservation. */
 	async cancelPending(tx: Tx, write: SecretBinding): Promise<null> {
-		const pending = await tx.get(this.#tables.pendingSecrets, { token: write.token });
-		if (pending?.thing === write.thing) {
-			tx.delete(this.#tables.pendingSecrets, { token: write.token });
+		const pending = await tx.get(this.#tables.secrets, { token: write.token });
+		if (pending?.thing === write.thing && !pending.committed) {
+			tx.delete(this.#tables.secrets, { token: write.token });
 		}
 		return null;
 	}
@@ -103,13 +101,13 @@ export class SecretRecordWrites {
 	/** Whether this token is bound to the owning Thing. */
 	async isBound(tx: Tx, { thing, token }: SecretBinding): Promise<boolean> {
 		const row = await tx.get(this.#tables.secrets, { token });
-		return row?.thing === thing;
+		return row?.thing === thing && row.committed;
 	}
 
 	/** Removes one Thing's secret; another Thing cannot remove it, and repetition is safe. */
 	async remove(tx: Tx, token: string, thing: ThingId): Promise<null> {
 		const row = await tx.get(this.#tables.secrets, { token });
-		if (row?.thing === thing) tx.delete(this.#tables.secrets, { token });
+		if (row?.thing === thing && row.committed) tx.delete(this.#tables.secrets, { token });
 		return null;
 	}
 
@@ -144,4 +142,21 @@ class SecretWriteChanged extends Error {}
 export function refusedSecretWrite(error: unknown): typeof CHANGED {
 	if (error instanceof SecretWriteChanged) return CHANGED;
 	throw error;
+}
+
+/**
+ * Moves version 1's uncommitted secret writes (`PendingSecretsV1`) into `secrets` as uncommitted (`committed: false`),
+ * where version 2 keeps them, in `tx`; none after the first run (nothing writes the old table).
+ */
+export async function movePendingSecrets(
+	secrets: Tables["secrets"],
+	pendingV1: TableOf<typeof PendingSecretsV1>,
+	tx: Tx,
+): Promise<void> {
+	const pending: { token: string; thing: ThingId }[] = [];
+	for await (const { token, thing } of tx.rows(pendingV1, query(PendingSecretsV1))) pending.push({ token, thing });
+	for (const { token, thing } of pending) {
+		tx.put(secrets, { token, thing, committed: false });
+		tx.delete(pendingV1, { token });
+	}
 }

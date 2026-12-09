@@ -1,21 +1,21 @@
 // The page host in a browser (`page-view.ts`, `page-view.tsx`, `path-rows.ts`, `app-order.ts`, `hosted-view.tsx`), on
 // the test app (`test/plugins/test-app/`): an address naming another path than the target's real one (a missing
-// ancestor, an extra one, a bare id) is "Not available", naming nothing, for a member and a guest alike; the anchored
-// app draws for a member and for a guest whose root is inert, with its `AppProps` (root, path with inert rows, focus);
-// the nearest anchored app is the deepest; `?app=` of the global app on the same path; `?view=` means no app, an asked
-// view not offered replaced by the order's; what draws is written into an address lacking it in place (no Back step),
-// the piece kept; the app's start has no focus; the app's piece after `-` steps with Back; the Settings face's stray
-// piece and choice are replaced away; a thing whose kind and interface have no view (the chrome's fixture tag, as a
-// session's agent thing) opens in its Settings face, by its address and from What is here, written in place, Back as
-// for any page, at the phone's and the desktop's width, light and dark; home: `/` pinned in place to the first global
-// app by plugin name, the install's default over it and the address's app over that, a stale `?app=` replaced and the
-// piece kept, an anchored app at home with no root, at the phone's and the desktop's width, light and dark; the tabs
+// ancestor, an extra one, a bare id) is "Not available", naming nothing, for a member and a guest alike; the app a
+// place opens with draws for a member and for a guest whose root is inert, with its `AppProps` (root, path with inert
+// rows, focus); the deepest place's app draws; `?app=` of the global app on the same path; `?view=` means no app, an
+// asked view not offered replaced by the order's; what draws is written into an address lacking it in place (no Back
+// step), the piece kept; the app's start has no focus; the app's piece after `-` steps with Back; the Settings face's
+// stray piece and choice are replaced away; a thing whose kind and interface have no view (the chrome's fixture tag, as
+// a session's agent thing) opens in its Settings face, by its address and from its workspace's Settings, written in
+// place, Back as for any page, at the phone's and the desktop's width, light and dark; home: `/` pinned in place to the
+// first app by plugin name, the install's default over it and the address's app over that, a stale `?app=` replaced and
+// the piece kept, an app named at home with no root, at the phone's and the desktop's width, light and dark; the tabs
 // host keeps the focused tab's piece in the address and the others' in storage, a reload restoring them; a thing's link
 // naming its view shows nothing of it to a reader not let in (Not available) and the view to one who is, and a stale
 // view id is replaced keeping the piece the confirmed view accepts; a path `Locate` rejects lets go of the address's
-// own objects (the held-flood probe, `test/plugins/held-flood/`, shows them lingering); an app whose target turns
-// unreadable is kept only at the address it drew (not at the target's Settings face). Skipped without
-// `P4_BROWSER_TESTS=1` and `CHROMIUM_BIN`.
+// own objects (the held-flood probe, `test/plugins/held-flood/`, shows them lingering); a target turning unreadable
+// while shown goes up to its parent in the app it was drawn in, in place, and so does its Settings face's entry when
+// Back reaches it. Skipped without `P4_BROWSER_TESTS=1` and `CHROMIUM_BIN`.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -38,16 +38,17 @@ function notAvailable(page: OpenedPage): Promise<void> {
 }
 
 /**
- * Waits until the Settings view of a `of` ("thing" or "workspace") has rendered General's content, then asserts that
- * content is visible: a Settings view rendered hidden (a blank page) fails here, not in a wait.
+ * Waits until the Settings face of a `of` ("thing" or "workspace") has rendered its first list of rows and is drawn (a
+ * thing's face stays hidden while its parts load: `data-drawing`), then asserts that it is visible: a Settings face
+ * drawn hidden (a blank page) fails here, not in a wait.
  */
 async function settingsOf(page: OpenedPage, of: "thing" | "workspace"): Promise<void> {
-	const general = `document.querySelector(${JSON.stringify(`[data-things-settings="${of}"] [data-things-general]`)})`;
-	await page.browser.wait(`${general} !== null`);
+	const rows = `document.querySelector(${JSON.stringify(`[data-things-settings="${of}"] ul`)})`;
+	await page.browser.wait(`${rows} !== null && ${rows}.closest("[data-drawing]") === null`);
 	assert.equal(
-		await page.browser.evaluate(`${general}.checkVisibility({ visibilityProperty: true, opacityProperty: true })`),
+		await page.browser.evaluate(`${rows}.checkVisibility({ visibilityProperty: true, opacityProperty: true })`),
 		true,
-		`the ${of}'s Settings shows its General`,
+		`the ${of}'s Settings shows its rows`,
 	);
 }
 
@@ -71,7 +72,7 @@ describe("the page host", { skip: BROWSER_SKIP }, () => {
 		}
 	});
 
-	it("draws the anchored app for a member and for a guest whose root is inert, with its props", async () => {
+	it("draws the app a place opens with for a member and for a guest whose root is inert, with its props", async () => {
 		for (const who of ["anna", "kim"] as const) {
 			await paging(who, async (page, { pi, A, C }) => {
 				await page.open(pathTo([pi, A, C]));
@@ -131,11 +132,11 @@ describe("the page host", { skip: BROWSER_SKIP }, () => {
 						if (/No notes yet|Secret notes/.test(document.body?.textContent ?? "")) window.drawn = true;
 					}).observe(document, { subtree: true, childList: true, characterData: true });`,
 			});
-			await page.open(pathTo([tree.pi, tree.A], `/t/${secret}?view=p4.notes.notes`));
+			await page.open(pathTo([tree.pi, tree.A], `/t/${secret}?view=pi.notes.notes`));
 			await notAvailable(page);
 			assert.equal(await page.browser.evaluate("window.drawn"), false);
 			// The same link to a notebook she is let in on: the view, its address as it was.
-			const open = pathTo([tree.pi, tree.A], `/t/${mine}?view=p4.notes.notes`);
+			const open = pathTo([tree.pi, tree.A], `/t/${mine}?view=pi.notes.notes`);
 			await page.open(open);
 			await page.browser.wait(`document.body.textContent.includes("No notes yet")`);
 			await at(page, open);
@@ -150,10 +151,10 @@ describe("the page host", { skip: BROWSER_SKIP }, () => {
 				const notes = await writes.thing("Accessible notes", { workspace: ids.workspace(A) });
 				await recordFrames(page);
 				const cases = [
-					{ wrong: pathTo([pi, C]), contract: "p4.things.workspace", id: C },
+					{ wrong: pathTo([pi, C]), contract: "pi.things.workspace", id: C },
 					{
-						wrong: pathTo([A], `/t/${notes}?view=p4.notes.notes`),
-						contract: "p4.notes.notes",
+						wrong: pathTo([A], `/t/${notes}?view=pi.notes.notes`),
+						contract: "pi.notes.notes",
 						id: notes,
 					},
 				];
@@ -191,7 +192,7 @@ describe("the page host", { skip: BROWSER_SKIP }, () => {
 					kind: ids.kind("p4-test-chrome-kinds.card"),
 					workspace: ids.workspace(A),
 				});
-				await page.open(pathTo([pi, A], `/t/${card}/-/second?view=p4.notes.notes`));
+				await page.open(pathTo([pi, A], `/t/${card}/-/second?view=pi.notes.notes`));
 				await page.browser.wait(`document.querySelector('[data-card="front"]') !== null`);
 				await at(page, pathTo([pi, A], `/t/${card}/-/second?view=p4-test-chrome-kinds.front`));
 			},
@@ -199,7 +200,7 @@ describe("the page host", { skip: BROWSER_SKIP }, () => {
 		);
 	});
 
-	it("takes the deepest anchored app on the path", async () => {
+	it("takes the deepest place's app on the path", async () => {
 		await paging("anna", async (page, { pi, A, N, M }) => {
 			await page.open(pathTo([pi, A, N, M]));
 			await at(page, pathTo([pi, A, N, M], "?app=p4-test-app.nested"));
@@ -279,7 +280,7 @@ describe("a thing whose kind has no view", { skip: BROWSER_SKIP }, () => {
 			const look = `${width}, ${colorScheme}`;
 
 			// ERNDL-1504: the order ends at Settings for a kind with no view or interface view (a session's agent).
-			it(`opens in its Settings face, by its address and from What is here, Back as for any page (${look})`, async () => {
+			it(`opens in its Settings face, by its address and from its workspace's Settings, Back as for any page (${look})`, async () => {
 				await paging(
 					"anna",
 					async (page, tree, writes) => {
@@ -299,12 +300,13 @@ describe("a thing whose kind has no view", { skip: BROWSER_SKIP }, () => {
 						const { urls } = await page.browser.history();
 						assert.equal(urls.filter((url) => url.endsWith(`/t/${tag}`)).length, 0, "no entry names no face");
 						await settingsOf(page, "thing");
-						// From its workspace's What is here, as a person reaches it: exactly one step, and one Back returns.
+						// From its workspace's Settings, its row's sheet's Open, as a person reaches it: exactly one step (the
+						// sheet's entry taken), and one Back returns.
 						await page.open(pathTo([tree.pi, P], "/settings"));
 						await settingsOf(page, "workspace");
-						if (viewport.phone) await page.browser.click(`[data-things-section-toggle="what"]`);
 						const before = await page.browser.history();
-						await page.browser.click(`[data-things-open="${tag}"]`);
+						await page.browser.click(`[data-things-row="${tag}"]`);
+						await page.browser.click(`[data-things-thing-sheet] [data-things-row-open]`);
 						await at(page, face);
 						await settingsOf(page, "thing");
 						await page.browser.screenshot(`${SHOTS}/no-view-settings-${width}-${colorScheme}.png`);
@@ -332,7 +334,7 @@ describe("a thing whose kind has no view", { skip: BROWSER_SKIP }, () => {
 	}
 });
 
-// The built-in apps left out (`WITHOUT_APPS`): the first global app by plugin name is the test app's.
+// The built-in apps left out (`WITHOUT_APPS`): the first app by plugin name is the test app's.
 describe("home", { skip: BROWSER_SKIP }, () => {
 	for (const [width, viewport] of [
 		["phone", PHONE],
@@ -341,7 +343,7 @@ describe("home", { skip: BROWSER_SKIP }, () => {
 		for (const colorScheme of ["light", "dark"] as const) {
 			const look = `${width}, ${colorScheme}`;
 
-			it(`pins the first global app by plugin name in place, a stale one replaced and the piece kept (${look})`, async () => {
+			it(`pins the first app by plugin name in place, a stale one replaced and the piece kept (${look})`, async () => {
 				await paging(
 					"anna",
 					async (page) => {
@@ -375,11 +377,11 @@ describe("home", { skip: BROWSER_SKIP }, () => {
 						await page.open("/-/x?app=p4-test-app.global");
 						await app(page, "tab", "x");
 						assert.equal(await page.browser.evaluate("location.search"), "?app=p4-test-app.global");
-						// An anchored app named at home draws with no root: its own empty state.
+						// An app named at home draws with no root.
 						await page.open("/?app=p4-test-app.app");
 						await app(page, "app", "p4-test-app.app");
 						await app(page, "root", "");
-						// A default no app has is skipped: the first global app by plugin name draws.
+						// A default no app has is skipped: the first app by plugin name draws.
 						await page.server.host.root(
 							async (ctx) => (await ctx.get(ThingsStore, {})).setDefaultApp({ app: ids.view("gone.app") }, ctx),
 							context,
@@ -423,27 +425,28 @@ describe("the tabs host", { skip: BROWSER_SKIP }, () => {
 	});
 });
 
-// Astra, coding round-1 recheck: the app is kept for its own target only at the address it drew it at.
-describe("an app kept while its target turns unreadable", { skip: BROWSER_SKIP }, () => {
-	it("keeps it at the app's own address, not at the same target's Settings face", async () => {
+// Mario (a place deleted or archived while one is on it): the page goes up to the nearest place left, in the same app,
+// in place; an entry of the same target at another address goes up too when Back reaches it.
+describe("a target turning unreadable while shown", { skip: BROWSER_SKIP }, () => {
+	it("goes up to its parent in the app it was drawn in, in place; Back to its Settings face goes up too", async () => {
 		await paging("anna", async (page, { pi, A, C }, writes) => {
 			const { browser } = page;
 			const settings = pathTo([pi, A, C], "/settings");
 			const inApp = pathTo([pi, A, C], "?app=p4-test-app.app");
+			const up = pathTo([pi, A], "?app=p4-test-app.app");
 			await page.open(settings);
 			await browser.wait(`document.querySelector('[data-frame="target"]') !== null`);
 			await browser.evaluate(`history.pushState({ p4entry: crypto.randomUUID() }, "", ${JSON.stringify(inApp)})`);
 			await browser.wait(`document.querySelector("[data-app]")?.dataset.focus === "w.${C}"`);
+			const index = (await browser.history()).index;
 			await writes.store((store, ctx) =>
 				store.setArchived({ parent: ids.workspace(A), workspace: ids.workspace(C), archived: true }, ctx),
 			);
-			await browser.wait(`document.querySelector('[data-frame="denied"]') !== null`);
-			// The app still draws at its own address (it shows the target unavailable itself).
-			assert.equal(await browser.evaluate(`document.querySelector("[data-app]") !== null`), true);
+			await at(page, up);
+			await browser.wait(`document.querySelector("[data-app]")?.dataset.focus === ""`);
+			assert.equal((await browser.history()).index, index, "in place");
 			await browser.back();
-			await at(page, settings);
-			await browser.wait(`document.querySelector("[data-app]") === null`);
-			await browser.wait(`document.querySelector("[data-things-not-available]") !== null`);
+			await at(page, up);
 		});
 	});
 });

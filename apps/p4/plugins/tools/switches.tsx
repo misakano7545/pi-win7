@@ -2,18 +2,23 @@
 // (`CODING_TOOLS`), on unless switched off. The kind's Settings part (`CodingToolsSettings`: shown to a Read holder; a
 // switch flipped by an Edit holder switches its tool at once, as every switch in Settings does, and only its tool
 // (`switchTool`: another person's flip meanwhile stays), unless shown read-only, as a thing from above is; the kind has
-// no view, so opening one shows its Settings face with it) and its make form (`CodingToolsMake`: the sheet's name, then
-// the switches starting from the thing it overrides, Override here, else all on; its submit hands them on). One column,
-// desktop and phone alike.
+// no view, so opening one shows its Settings face with it) and its make form (`CodingToolsMake`: the same note and
+// switches, starting from the thing it overrides, Override here, else all on; always ready, the frame's Make hands them
+// on). Run commands says under it that it can also change files. One column, desktop and phone alike.
 
-import { Button, SelectionControlAndLabel, Stack, Switch, Text } from "@earendil-works/elanor-react";
+import { Stack } from "@earendil-works/elanor-react";
 import { type ThingId, withTicks } from "@earendil-works/p4/v1";
 import {
+	ErrorLine,
 	type MakeProps,
 	type OverriddenStart,
 	type ReadOf,
+	RowList,
+	RowNote,
+	SwitchRow,
 	type ThingSettingsProps,
 	useAction,
+	useMakeState,
 	useMessages,
 	useOverriddenStart,
 	useWatch,
@@ -38,7 +43,7 @@ const ALL_ON: readonly CodingTool[] = [];
 
 /**
  * The make form: the switches starting from the thing it overrides when given (Override here: a place turning one more
- * tool off keeps the ones above off), else all on; the sheet's name first, its submit hands the switches on.
+ * tool off keeps the ones above off), else all on.
  */
 export function CodingToolsMake({ overrides, ...props }: Props) {
 	return overrides === undefined ? <MakeForm {...props} start={ALL_ON} /> : <FromThing {...props} thing={overrides} />;
@@ -57,34 +62,23 @@ function FromThing({ thing, ...props }: Props & { readonly thing: ThingId }) {
 const useOff = (read: ReadOf<typeof CodingToolsKind> | undefined) => useWatch(read?.disabled);
 
 /**
- * The make form over the switches `start`: the name first, the switches, the submit; `source` says how the hold of the
- * thing it overrides stands now (`ready`, or `denied`: the form keeps its first read, or starts all on), for a page
- * test.
+ * The make form over the switches `start`: the note and the switches, each turn telling the frame; `source` says how
+ * the hold of the thing it overrides stands now (`ready`, or `denied`: the form keeps its first read, or starts all
+ * on), for a page test.
  */
 function MakeForm({
-	name,
-	submit,
-	blocked,
-	onReady,
+	onState,
 	start,
 	source,
 }: Props & { readonly start: readonly CodingTool[]; readonly source?: OverriddenStart<unknown>["source"] }) {
+	const { t } = useMessages(messages);
 	const [off, setOff] = useState(start);
+	useMakeState(onState, () => ({ kind: "ready", input: { disabled: [...off] } }), [off]);
 	return (
-		<Stack data-tools-override-source={source} gap="small">
-			{name}
+		<div data-tools-override-source={source}>
+			<RowNote>{t("toolsNote")}</RowNote>
 			<ToolSwitches off={off} onSwitch={(tool, on) => setOff(switched(off, tool, on))} />
-			<div>
-				<Button
-					data-tools-make-next
-					disabled={blocked}
-					onClick={() => onReady({ disabled: [...off] })}
-					type="button"
-				>
-					{submit}
-				</Button>
-			</div>
-		</Stack>
+		</div>
 	);
 }
 
@@ -96,9 +90,11 @@ export function CodingToolsSettings({ ref, readOnly }: ThingSettingsProps<typeof
 	const off = useWatch(withTicks(ref, "read")?.disabled);
 	const edit = readOnly ? undefined : withTicks(ref, "edit");
 	const action = useAction();
+	const { t } = useMessages(messages);
 	if (off === undefined) return null;
 	return (
-		<Stack aria-busy={action.pending} data-tools-settings gap="xSmall">
+		<Stack aria-busy={action.pending} data-tools-settings gap="xxSmall">
+			<RowNote>{t("toolsNote")}</RowNote>
 			<ToolSwitches
 				off={off}
 				// One flip at a time on this page; each flips only its own tool in the store's commit (`switchTool`), so
@@ -109,7 +105,7 @@ export function CodingToolsSettings({ ref, readOnly }: ThingSettingsProps<typeof
 						: (tool, on) => action.run((ctx) => edit.switchTool({ tool, on }, ctx))
 				}
 			/>
-			{action.error === undefined ? null : <Text role="alert">{action.error}</Text>}
+			<ErrorLine text={action.error} />
 		</Stack>
 	);
 }
@@ -119,7 +115,7 @@ function switched(off: readonly CodingTool[], tool: CodingTool, on: boolean): Co
 	return on ? off.filter((name) => name !== tool) : [...off, tool];
 }
 
-/** One switch per tool the kind knows, on unless in `off`; read-only without `onSwitch`. */
+/** One switch row per tool the kind knows, on unless in `off`; read-only without `onSwitch`. */
 function ToolSwitches({
 	off,
 	onSwitch,
@@ -129,24 +125,17 @@ function ToolSwitches({
 }) {
 	const { t } = useMessages(messages);
 	return (
-		<Stack data-tools-switches gap="small">
+		<RowList data={{ "data-tools-switches": "" }}>
 			{CODING_TOOLS.map((tool) => (
-				<SelectionControlAndLabel
-					control={
-						<Switch.Root
-							checked={!off.includes(tool)}
-							data-tools-switch={tool}
-							disabled={onSwitch === undefined}
-							onCheckedChange={(on) => onSwitch?.(tool, on)}
-						>
-							<Switch.Thumb />
-						</Switch.Root>
-					}
+				<SwitchRow
+					checked={!off.includes(tool)}
+					data={{ "data-tools-switch": tool }}
+					description={tool === "bash" ? t("toolBashLine") : undefined}
 					key={tool}
-				>
-					{t(LABELS[tool])}
-				</SelectionControlAndLabel>
+					label={t(LABELS[tool])}
+					onChange={onSwitch === undefined ? undefined : (on) => onSwitch(tool, on)}
+				/>
 			))}
-		</Stack>
+		</RowList>
 	);
 }

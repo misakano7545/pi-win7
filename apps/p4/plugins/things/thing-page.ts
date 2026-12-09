@@ -3,23 +3,22 @@
 // dialog, and `useThing`/`useWorkspace` hold one thing or workspace by id. A kind's views and its Settings part get the
 // live reference as the person (`ThingViewProps`): `thingPage` holds it and draws loading and denied itself, so a view
 // always has a held reference. Every call of a facet's setup goes into the facet's one contribution to
-// `p4.things.pages` (the collector, target §19); the first by plugin name wins a kind, a second is
+// `pi.things.pages` (the collector, target §19); the first by plugin name wins a kind, a second is
 // reported. Tokens, data and hooks: the base bundle carries this file through `/v1/web`.
 
-import {
-	type Contract,
-	type FacetSelf,
-	type KindName,
-	type MessageData,
-	type ParamsOf,
-	PI_WORKSPACE,
-	type PluginName,
-	type Reference,
-	type RefState,
-	type TableItem,
-	type ThingId,
-	type ViewId,
-	type WorkspaceId,
+import type {
+	Contract,
+	FacetSelf,
+	KindName,
+	MessageData,
+	ParamsOf,
+	PluginName,
+	Reference,
+	RefState,
+	TableItem,
+	ThingId,
+	ViewId,
+	WorkspaceId,
 } from "@earendil-works/p4/v1";
 import {
 	type Follow,
@@ -99,7 +98,15 @@ export type ThingPageParts<K extends AnyKind, Rs extends readonly unknown[] = re
 	readonly Icon: ComponentType;
 	readonly views: ThingViews<K, Rs>;
 	readonly Settings?: ComponentType<ThingSettingsProps<K>>;
+	/** A one-line status under the thing's name on its Settings face ("Signed in", "Last backup 5 min ago"). */
+	readonly Status?: ComponentType<ThingSettingsProps<K>>;
 	readonly Make?: ComponentType<MakeProps<InputOf<K>>>;
+	/**
+	 * An `override` kind's words for what hiding one from above means at a place: none of the kind from above applies
+	 * there and below (target §8, Hide), shown as the note of a from-above row's sheet ("Hidden here: agents here and
+	 * below get no coding tools."); the things layer's generic line when left out.
+	 */
+	readonly hiddenLine?: MessageData;
 };
 
 /** A kind's view ids as its declaration typed them (any ids for a kind typed loosely, as `AnyKind`). */
@@ -115,7 +122,7 @@ export type SettingsPartTarget = ThingTarget & { readonly readOnly: boolean };
 export type HostedThingProps = ThingTarget & { readonly route: ViewRoute<unknown> };
 
 /**
- * A kind's page entry as `p4.things.pages` holds it: the kind's data with its version chain (what a
+ * A kind's page entry as `pi.things.pages` holds it: the kind's data with its version chain (what a
  * holder through an interface selects a binding from), its contract and, where it gives a look, its title, icon, views
  * and Settings (holding the thing themselves) with what each view's hold follows (`follows`, by view id), and its make
  * step.
@@ -130,7 +137,9 @@ export type ThingPage = {
 	readonly Icon?: ComponentType;
 	readonly views: readonly HostedEntry<HostedThingProps>[];
 	readonly Settings?: ComponentType<SettingsPartTarget>;
+	readonly Status?: ComponentType<SettingsPartTarget>;
 	readonly Make?: ComponentType<MakeProps<unknown>>;
+	readonly hiddenLine?: MessageData;
 };
 
 /** Every kind's page entry, by kind name (the first by plugin name wins a kind; a second is reported). */
@@ -162,7 +171,7 @@ export function thingPage<K extends AnyKind, const Rs extends readonly unknown[]
 		]);
 		return;
 	}
-	const { title, Icon, Settings, Make } = parts;
+	const { title, Icon, Settings, Status, Make, hiddenLine } = parts;
 	// The tuple type is the declaration's ids, one view each.
 	const views = parts.views as readonly ThingView<K>[];
 	checkViews(Kind.name, "thingPage", Kind.info.views, views);
@@ -179,8 +188,10 @@ export function thingPage<K extends AnyKind, const Rs extends readonly unknown[]
 			hostedEntry({ ...view, View: holding(Kind, view.View, view.follow) }),
 		),
 		...(Settings === undefined ? {} : { Settings: holdingSettings(Kind, Settings) }),
+		...(Status === undefined ? {} : { Status: holdingSettings(Kind, Status) }),
 		// The page hands a kind's make step only input of the kind's own schema.
 		...(Make === undefined ? {} : { Make: Make as ComponentType<MakeProps<unknown>> }),
+		...(hiddenLine === undefined ? {} : { hiddenLine }),
 	};
 	collect(self, ThingPages, [entry]);
 }
@@ -234,16 +245,25 @@ export function useThing<K extends AnyKind>(
 }
 
 /**
- * Workspace `workspace`, Pi when left out: the page's one reference (`useHeld`) while it is mounted (anyone present
- * there is let in; inert on a path to where they are present), following what `follow` names (`children`) from its
- * hold.
+ * Workspace `workspace` (`PI_WORKSPACE`: Pi, resolved on the server, so a reader's tree starts without naming its id):
+ * the page's one reference (`useHeld`) while it is mounted (anyone present there is let in; inert on a path to where
+ * they are present), following what `follow` names (`children`) from its hold.
  */
 export function useWorkspace(
-	workspace?: WorkspaceId,
+	workspace: WorkspaceId,
 	options: FollowOptions<typeof Workspace> = {},
 ): ThingHold<typeof Workspace> {
-	// No id: Pi, resolved on the server (`""`), so a reader's tree starts without naming it.
-	return thingHoldOf(useThingHold(Workspace, { workspace: workspace ?? PI_WORKSPACE }, options));
+	return thingHoldOf(useThingHold(Workspace, { workspace }, options));
+}
+
+/**
+ * Workspace `workspace` as `useWorkspace` holds it, or nothing (loading for good) without an id: for a place that may
+ * not exist (a row's place above, a parent).
+ */
+export function useWorkspaceIf(workspace: WorkspaceId | null | undefined): ThingHold<typeof Workspace> {
+	return thingHoldOf(
+		useThingHold(Workspace, workspace === null || workspace === undefined ? undefined : { workspace }),
+	);
 }
 
 /**
@@ -410,7 +430,7 @@ export type OwnView =
 	| { readonly kind: "own"; readonly entry: WorkspaceEntry }
 	| { readonly kind: "named"; readonly view: ViewId };
 
-/** A workspace kind's page entry as `p4.things.workspace-pages` holds it. */
+/** A workspace kind's page entry as `pi.things.workspace-pages` holds it. */
 export type WorkspacePage = {
 	readonly kind: KindName;
 	readonly title: MessageData;
@@ -525,7 +545,7 @@ type InterfaceViewList<I extends ThingInterface, Rs extends readonly unknown[]> 
 };
 
 /**
- * A plugin's interface-wide views as `p4.things.interface-views` holds them: the interface version they
+ * A plugin's interface-wide views as `pi.things.interface-views` holds them: the interface version they
  * were built for, each view holding the thing as that interface (`useThingAs`) for its component.
  */
 export type InterfaceViewSet = {

@@ -570,17 +570,21 @@ See: target [§8 "A workspace kind"](target-api.md#a-workspace-kind).
 
 ### I want an app
 
-An app draws the whole main area for a path and a focus, its own way. Anchor it to a workspace kind (`root`): it
-draws wherever a workspace of that kind is on the address's path. It gets the path rows from Pi (inert ancestors
-named), the focus, and its own piece after `-`, and decides what the focus shows. The hub app's piece is `~settings`
-or nothing ([a settings screen per level](#i-want-a-settings-screen-per-level-in-my-app)).
+An app draws the whole main area for a path and a focus, its own way. It draws wherever a place on the address's path
+opens with it (Opens with, holding below) or the address names it (`?app=`, for that page only: the switcher's pick);
+a workspace kind whose workspaces should open in it answers `opensWith` from its `making`. It gets how the address names
+it (`choice`: a link it builds to another place names `appOfMove(choice, rows, apps)`, the place's own app, else this
+one), the path rows
+from Pi (inert ancestors named), the focus, and its own piece after `-`, decides what the focus shows, and says so where
+it can't show a place (`AppCannotShow`). The hub app's piece is `~settings` or nothing ([a settings screen per
+level](#i-want-a-settings-screen-per-level-in-my-app)).
 
 ```ts
 // rc-team/contract.ts
 import { editor, obj } from "@earendil-works/p4/v1";
 import { teamPlugin } from "./plugin.ts";
 
-/** The hub: the team app's root kind. Its teams below draw in the team app. */
+/** The hub: it opens with the hub app (`server.ts`), so it and its teams below draw in it. */
 export const Hub = teamPlugin.workspace("hub", {
   leaf: false,
   make: { atLeast: editor, for: "people" },
@@ -590,39 +594,39 @@ export const Hub = teamPlugin.workspace("hub", {
 ```ts
 // rc-team/server.ts
 import { workspaceServer } from "@earendil-works/p4/v1/server";
-import { Hub } from "./contract.ts";
+import { Hub, HubApp } from "./contract.ts";
 
-  workspaceServer(host, Hub, {}); // no hooks: registered, so it can be made
+  /** A hub opens with the hub app from its first commit: it and the teams below draw in it (Settings may change it). */
+  workspaceServer(host, Hub, { making: async () => ({ opensWith: { kind: "app", app: HubApp } }) });
 ```
 ```tsx
 // rc-team/web.tsx
 import { appView, GroupIcon, workspacePage } from "@earendil-works/p4/v1/web";
-import { Hub } from "./contract.ts";
-import { HubApp } from "./hub-app.tsx";
+import { Hub, HubApp } from "./contract.ts";
+import { HubAppView } from "./hub-app.tsx";
 import { hubRoute } from "./hub-route.ts";
 import { messages } from "./messages.ts";
-import { teamPlugin } from "./plugin.ts";
 
   workspacePage(self, Hub, { title: messages.message("hub"), Icon: GroupIcon });
   appView(self, {
-    app: teamPlugin.app("hub"),
+    app: HubApp,
     title: messages.message("hub"),
     Icon: GroupIcon,
-    root: Hub,
-    View: HubApp,
+    View: HubAppView,
     route: hubRoute,
   });
 ```
 ```tsx
 // rc-team/hub-app.tsx
 import { Stack, Text } from "@earendil-works/elanor-react";
-import { type AppProps, useMessages } from "@earendil-works/p4/v1/web";
+import { AppCannotShow, type AppProps, useMessages } from "@earendil-works/p4/v1/web";
+import { HubApp } from "./contract.ts";
 import type { HubMode } from "./hub-route.ts";
 import { messages } from "./messages.ts";
 
-export function HubApp({ root, path, focus, route }: AppProps<HubMode>) {
+export function HubAppView({ root, path, focus, route }: AppProps<HubMode>) {
   const { t } = useMessages(messages);
-  if (root === null) return <Text>{t("noHub")}</Text>;
+  if (root === null) return focus === null ? <Text>{t("noHub")}</Text> : <AppCannotShow app={HubApp} target={focus} />;
   return (
     <Stack direction="row" gap="medium">
       <Teams root={root} />
@@ -658,7 +662,9 @@ function Focused({ target, route }: { readonly target: Target; readonly route: V
 ```
 
 - The focus shows its view by the view order, hosted with the app's piece; no view: its Settings face.
-- `root === null` (no hub on the path) is its own screen, before any hook needing the root.
+- `root === null` (no place opening with the hub app reaches the target: the switcher's pick, or home) comes before any
+  hook needing the root: at home a line, for a target `AppCannotShow` ("Hub can't show <place>.", its own view, the
+  other apps).
 - Which app draws; `openTarget` inside it: [`apps.md`](apps.md), [`page.md`](page.md).
 - A guest of one team gets the app, the hub an inert path row; the rail opens present rows.
 
@@ -685,35 +691,41 @@ shows").
 ### I want a header item or a side pane in a session
 
 What any plugin adds to a session view is `SessionParts` (`/v1/web`): header items, and side entries with their own
-piece of the address. The coding app's session frame shows them; the session's own view shows none of them yet.
-Contribute from your web facet (`rc-team/web.tsx`, `rc-team/session-chip.tsx` for a header item):
+piece of the address. The coding app's session frame shows them; the session's own view shows none of them yet. A side
+entry has a token in your `contract.web.ts`, its type parameter the value its piece holds; contribute from your web
+facet (`rc-team/web.tsx`, `rc-team/session-chip.tsx` for a header item):
 
 ```tsx
+// files/contract.web.ts
+export const FilesPane = filesWeb.sidePart<FilesSpot | undefined>("pane");
+// files/web.tsx
 self.contribute(SessionParts, [
 	{ slot: "header", part: teamPlugin.id("chip"), component: SessionChip }, // gets { session }
-	sidePart({ part: filesPlugin.id("pane"), title: messages.message("files"), Icon: FolderIcon,
-		component: FilesPane, route: filesRoute }), // FilesPane gets { session, route: ViewRoute<FilesRoute> }
+	sidePart({ token: FilesPane, title: messages.message("files"), Icon: FolderIcon,
+		component: FilesPaneView, route: filesRoute }), // FilesPaneView gets { session, route: ViewRoute<FilesSpot | undefined> }
 ]);
 ```
 
-- `header` items show after the gear, every plugin's, in plugin order. `side` entries show in the side pane, one as a
-  pane, several as tabs in plugin order, opened from their toggle in the header.
-- `part` is a name of yours (`<plugin>Plugin.id(short)`): the address carries a side entry's, `~side/<part>/<piece…>`.
-- A side entry's piece is its own: declare its `RouteShape` (as a view's), read `route.value`, move with `route.go`
-  (opening a file: a Back step on a desktop) or `route.replace` (another folder). On a phone the pane is a sheet and
-  every move inside it is a replace: don't rely on Back inside the pane.
-- `sidePart` keeps your component and your route shape of one route type, and parses the piece itself: a component
-  that reads `route.value` needs the shape (without one, `route.value` is `undefined`).
-- To open the pane from inside the session (a tool card's "open beside"): `useSessionSide()?.open(part, piece)`. It
-  is `undefined` where a session shows without a side pane (its own view, a Super Admin tab): offer nothing there.
+- `header` items show before the gear, every plugin's, in plugin order. Each `side` entry gets a toggle in the header
+  and opens as a view of the session's area: beside the transcript, as a tab, or wherever the person drags it.
+- The token's part is `<plugin>.<short>`: the address carries the focused entry's, `~side/<part>/<piece…>`.
+- A side entry's piece is its own: declare its `RouteShape` of the token's type (as a view's), read `route.value`,
+  move with `route.go` (opening a file: a Back step on a desktop) or `route.replace` (another folder). On a phone one
+  view shows at a time and a `go` there is a replace: don't rely on Back inside the entry.
+- `sidePart` keeps the token, your component and your route shape of one type, and parses the piece itself: a
+  component that reads `route.value` needs the shape (without one, the token's type is `undefined`).
+- To open it from inside the session (a tool card's "open beside"): `useSessionSide()?.open(FilesPane, spot)`, or a
+  thing by its id: `useSessionSide()?.open(thing)`; `{ focus: false }` places it without moving the person's focus.
+  `useSessionSide()` is `undefined` where a session shows without an area (its own view, a hosted view): offer
+  nothing there.
 
 See: target [§18](target-api.md#18-reusing-built-ins) (`SessionParts`), [§20](target-api.md#20-writing-an-app-the-coding-app)
-("The session frame", "The side pane").
+("The session frame", "The session's area").
 
 ### I want another transcript or composer for every session
 
 The transcript and the composer are the tokens `Transcript` and `SessionComposer`. Replace one everywhere (the coding
-app, the session's own view, Super Admin's tabs) from your web facet:
+app, the session's own view, a hosted view) from your web facet:
 
 ```tsx
 self.contribute(Components, [componentOf(Transcript, TerseTranscript, { replaces: true })]);
@@ -732,10 +744,10 @@ See: target [§18](target-api.md#18-reusing-built-ins) ("A component's token is 
 ### I want a settings screen per level in my app
 
 An app shows one settings screen per level in its own piece of the address (Back returns, a link names it): for each
-`override` kind, the thing that applies, read-only from above, with Change here and Use the one above again, by the
-things layer's one rule set (`overrideStateOf`, `onePerPlaceStateOf`, `/v1/web`). The hub app shows the built-in
-`Settings` under `~settings`; the coding app's sheet is the one to read: `plugins/coding/settings-model.ts` (the rules,
-pure) and `plugins/coding/settings-sheet.tsx` (the route moves).
+`override` kind, the thing that applies, read-only from above, with Override here and Hide here, by the things
+layer's one rule set (`overrideStateOf`, `onePerPlaceStateOf`, `/v1/web`). Simplest is the built-in face: the hub app
+shows `Settings` under `~settings`; an app that declares that piece (`appView`'s `settings`, as the coding app does)
+gets every Settings face opened while it draws in its own main area instead of the base's full page.
 
 ```ts
 // rc-team/hub-route.ts
@@ -755,48 +767,37 @@ export const hubRoute: RouteShape<HubMode> = {
 
 - A thing the app hosts has no level screen: its gear opens its own Settings face, `openTarget(target, { kind:
   "settings" })`.
-- In the coding app you don't build a screen: you add a section to its sheet ([a section in the coding app's
-  settings](#i-want-a-section-in-the-coding-apps-settings)).
+- In the coding app you don't build a screen: a place's settings are its Settings face, where your kind shows ([my
+  plugin's settings on a place's Settings face](#i-want-my-plugins-settings-on-a-places-settings-face)).
 
-See: target [§20 "The settings sheet"](target-api.md#the-settings-sheet),
+See: target [§20 "A place's Settings"](target-api.md#a-places-settings),
 [§18](target-api.md#18-reusing-built-ins) (`ThingPart`'s `readOnly`, `overrideStateOf`).
 
-### I want a section in the coding app's settings
+### I want my plugin's settings on a place's Settings face
 
-A contribution to the coding app's registries (this recipe and the three after it) needs the coding plugin installed:
-on a Pi without it, it is reported (`registry_undeclared`) and ignored.
-
-The coding app's settings sheet draws the sections `CodingSettings` (`/v1/web`) holds, at the levels each names (`root`:
-the rail's root; `place`; `session`), by `order` (the built-ins: Model and folder 10, Tools 20, Model providers 30,
-Machines 40, Instructions 50, AGENTS.md files 55). A standard section names a thing kind or an interface: the sheet
-claims its things and draws them with the kind's own Settings part (an `override` kind: the one in effect with Change
-here and Use the one above again; a `onePerPlace` kind: the stacked ones; any other: the list with Add and Hide). A
-custom section is your component.
+A place's settings are its Settings face (the coding app's ⚙, a rail row's Settings): it lists the things living there
+and those coming down from above, each opening its own face with its kind's Settings part. There is no section
+registry: a setting is a thing. Declare a thing kind with a Settings part, and it shows there like any other: under
+Here once made at the place (+ New here, the add sheet), under From <place> where one comes down from above; an
+`override` kind shows only the one in effect, with Override here and Hide here on one from above.
 
 ```tsx
-// rc-team/coding.tsx
-export const MOTD_SECTION: CodingSettingsSection = {
-	id: teamPlugin.id("motd"),
-	title: messages.message("motdSection"),
-	description: messages.message("motdLine"),
-	order: 60,
-	levels: ["root", "place"],
-	type: "kind",
-	kind: MotdKind,
-};
 // rc-team/web.tsx
-	self.contribute(CodingSettings, [MOTD_SECTION]);
+	thingPage(self, MotdKind); // known to the page; the generic Settings shows it
 ```
 
-- A custom one: `{ id, title, order, levels, type: "custom", Section, Summary }`, each given `{ workspace }`;
-  `Summary` is the phone list's line (a standard section's is the sheet's own unless you give one).
-- What no section claims shows under Other things here and From above; a section is read only without the reader's
-  ticks, never hidden.
+- A kind that implements an interface whose owner gives a heading (`interfaceHeading`) groups with its siblings
+  ("Model provider", "Machines").
+- Each control needs its tick: without it a row is read only, never hidden.
+- An install-wide setting of Pi's own, not a thing, is a row in This Pi: `PiSettings` (`/v1/web`), owners only.
 
-See: target [§20 "The settings sheet"](target-api.md#the-settings-sheet), [apps.md "Settings
+See: target [§20 "A place's Settings"](target-api.md#a-places-settings), [apps.md "Settings
 screens"](apps.md#settings-screens).
 
 ### I want my workspace kind's rows to look different in the rail
+
+A contribution to the coding app's registries (this recipe and the two after it) needs the coding plugin installed:
+on a Pi without it, it is reported (`registry_undeclared`) and ignored.
 
 The coding rail draws a row's icon and its line (its end: a count, a status, a time) from `CodingRailRows` (`/v1/web`),
 one entry per kind, the first in plugin order winning a kind; without one, the kind's own icon and no line.
@@ -817,7 +818,7 @@ See: target [§20](target-api.md#20-writing-an-app-the-coding-app) ("The coding 
 
 ### I want a menu item on the coding rail's rows
 
-A row's menu (right click or ⋯; a long press on a phone) shows the base items by the roles rules, then your
+A row's menu (right click or ⋯; on a phone ⋯ only) shows the base items by the roles rules, then your
 `CodingRailActions` (`/v1/web`) by `order` (50-89 sit between Copy link and Hide): on every row, or where `appliesTo`
 holds; a kind's own items go in its `CodingRailRows` entry's `actions`.
 
@@ -920,8 +921,10 @@ export async function setUpHome(
 - The make runs the kind's `making` and checks the input against the kind's schema, as any make; `Plain` is the
   workspace kind with no look of its own.
 - Server code has no "current workspace": the parent's id is your plugin's (a setting, a hook's argument).
-- Server code is no party: it makes and reads (`answerOf`, `archivedOf`). People give roles, move and archive through
-  their own `Workspace` reference over their link, as the recipes below drive them.
+- Server code is no party: it makes and reads (`answerOf`, `archivedOf`), and deletes, renames and names a thing it
+  keeps in step with the world outside wherever it lives (`remove`, `rename`, `nameOf`; `owner` for a make by the
+  machine's owner). People give roles, move and archive through their own `Workspace` reference over their link, as
+  the recipes below drive them.
 
 ```ts
 // rc-ops/test/ops.test.ts
@@ -977,9 +980,9 @@ export function NewNotebook({ workspace }: { readonly workspace: WorkspaceId }) 
 - `mayMake(makes, Kind)` decides the button; the commit checks again.
 - A workspace kind is made with the parent's `Workspace.makeWorkspace({ kind, name, input, things? })` (`things`:
   starter things, made in the same commit).
-- The built-in "+ New" is `<NewButton workspace={workspace} />` (`opens`: what it made opens; `look="icon"` for a
-  row): Recommended here first (`Recommended`), then everything `makes` offers; `AddThing { workspace, kind?, start?,
-  opens?, onAdded, onClose }` is its sheet (`start: { kind, overrides? }` opens on one kind's make form).
+- The built-in "+ New" is the add sheet, `AddThing { workspace, kind?, start?, opens?, onAdded, onClose }` (`opens`:
+  what it made opens; `start: { kind, overrides? }` opens on one kind's make form): Recommended here first
+  (`Recommended`), then everything `makes` offers. A button of yours opens it; a place's Settings face has + New here.
 
 See: target [§8](target-api.md#makes-and-make), [§18](target-api.md#18-reusing-built-ins).
 
@@ -1078,9 +1081,10 @@ See: target [§11](target-api.md#11-roles-who-may).
 
 ### I want a view of a person or a group
 
-The things plugin's `p4.things.person` and `p4.things.group` are the default pages of
-persons and groups. A plugin adds another view of them with `personView` or `groupView`; the View menu then lists both,
-and a plugin before the things plugin by name comes first.
+The things plugin's `pi.things.person` and `pi.things.group` are the default pages of
+persons and groups. A plugin adds another view of them with `personView` or `groupView`: the first in plugin order
+(a plugin before the things plugin by name comes first) is the one a person's or group's address opens, any other by
+`?view=<id>`.
 
 ```tsx
 // rc-team/web.tsx
@@ -1407,26 +1411,22 @@ asking the same list shares one.
 
 ```tsx
 // rc-team/team-board.tsx
-import { Stack, Text } from "@earendil-works/elanor-react";
-import { NotesKind, type ThingId, type ViewId } from "@earendil-works/p4/v1";
+import { Button, IconButton, Stack, Text } from "@earendil-works/elanor-react";
+import { NotesKind, NotesView, type ThingId, type ThingListRow } from "@earendil-works/p4/v1";
 import {
   compareNames,
-  SettingsButton,
+  SettingsIcon,
   useMessages,
   useNarrowViewport,
   useThings,
   useViewHost,
-  WhatIsHere,
   type WorkspaceViewProps,
 } from "@earendil-works/p4/v1/web";
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { InviteButton } from "./invite-button.tsx";
 import { messages } from "./messages.ts";
 import { NewNotebook } from "./new-notebook.tsx";
 import styles from "./team-board.module.css";
-
-/** The notes plugin's notebook view: its id, named here. */
-const NOTES_VIEW = "p4.notes.notes" as ViewId;
 
 export function TeamBoard({ workspace }: WorkspaceViewProps<undefined>) {
   const notebooks = useThings(workspace, { kind: NotesKind });
@@ -1436,8 +1436,7 @@ export function TeamBoard({ workspace }: WorkspaceViewProps<undefined>) {
   // Sorted once per list, and one callback for every row: an unchanged row keeps its props and doesn't render.
   const rows = useMemo(() => (notebooks.kind === "ready" ? [...notebooks.rows].sort(compareNames) : []), [notebooks]);
   const open = useMemo(
-    () => (thing: ThingId) =>
-      host.openTarget({ kind: "thing", workspace, thing }, { kind: "view", view: NOTES_VIEW }),
+    () => (thing: ThingId) => host.openTarget({ kind: "thing", workspace, thing }, { kind: "view", view: NotesView }),
     [host, workspace],
   );
   return (
@@ -1445,7 +1444,13 @@ export function TeamBoard({ workspace }: WorkspaceViewProps<undefined>) {
       <Stack direction="row" gap="small">
         <NewNotebook workspace={workspace} />
         <InviteButton workspace={workspace} />
-        {narrow && <SettingsButton workspace={workspace} />}
+        <IconButton
+          aria-label={t("settings")}
+          data-team-settings=""
+          onClick={() => host.openTarget({ kind: "workspace", workspace }, { kind: "settings" })}
+        >
+          <SettingsIcon />
+        </IconButton>
       </Stack>
       {notebooks.kind === "denied" || notebooks.kind === "failed" ? (
         <Text>{t("denied")}</Text>
@@ -1458,7 +1463,6 @@ export function TeamBoard({ workspace }: WorkspaceViewProps<undefined>) {
           ))}
         </div>
       )}
-      {!narrow && <WhatIsHere workspace={workspace} />}
     </Stack>
   );
 }
@@ -1478,7 +1482,7 @@ See: target [§14](target-api.md#14-lists-finding-things).
 A workspace's hold has its level: `useWorkspace(workspace)`'s `children`, the workspaces right below that the reader is
 present in or on their way through (inert: a level that opens nothing), whole and live; name it in the hold's follow set
 (`{ follow: ["children"] }`, [`page.md`](page.md)).
-`useWorkspace()` holds Pi, whose children are the reader's topmost places. Archived ones are their own list, the fold:
+`useWorkspace(PI_WORKSPACE)` holds Pi, whose children are the reader's topmost places. Archived ones are their own list, the fold:
 `useArchived(workspace)`.
 
 ```tsx
@@ -1688,7 +1692,7 @@ See: target [§14](target-api.md#14-lists-finding-things) ("Selections"),
 
 ### I want to make a session and send it an input
 
-A session is a workspace of kind `SessionWorkspace` (`p4.sessions.session`, a leaf); server code makes
+A session is a workspace of kind `SessionWorkspace` (`pi.sessions.session`, a leaf); server code makes
 one like any workspace, its input naming what the session defaults don't (`model`, `location`, `shared`, `opensWith`).
 Its agents live in its fixed agent thing; a person with Send there writes to them through `AgentConversation` (`/v1`),
 one conversation of the session on its worker: `submit({ parts, requestId })` (Send: words, and mentions as
@@ -1916,6 +1920,8 @@ describe("the backup", () => {
 ```
 
 - `setTarget` opens the choice once: a folder that isn't there, or a machine not reachable, is refused with why.
+- On the page the backup's Settings part picks the folder with the folder picker (`LocationPicker`, target §18): a
+  pick is a `setTarget` at once, its refusal shown under the row.
 
 See: `plugins/backup/contract.ts` (`BackupKind`), `plugins/backup/folder.ts`.
 
@@ -1994,13 +2000,13 @@ function make(here: SessionObjects["here"]) {
 }
 ```
 
-- No list tool: the agent finds tallies with `p4__things__workspace__things({ kind: "acme__tally__tally" })`.
+- No list tool: the agent finds tallies with `pi__things__workspace__things({ kind: "acme__tally__tally" })`.
 - Names: [`names.md`](names.md) (a kind's tool: its verb under the kind's agent form). `getThingWith(Kind, thing, tick,
   ctx)` opens the thing for the call with that tick, or refuses with what the agents may do and the fix; a make tool
   takes its input by rest-spread (an argument left out is absent, never `undefined`): [`harness.md`](harness.md)
   "Tools".
-- Each description names where every id comes from (`tally` from `p4__things__workspace__things` or a make's answer,
-  `workspace` from `p4__things__workspace__workspaces`).
+- Each description names where every id comes from (`tally` from `pi__things__workspace__things` or a make's answer,
+  `workspace` from `pi__things__workspace__workspaces`).
 - Text that depends on the things (a section naming each tally's count) is shaping: keep a `thingHarness` part for it
   and hold the things ([`harness.md`](harness.md) "Acting or shaping").
 
@@ -2028,7 +2034,7 @@ execute: async ({ workspace, name, ...input }, _api, context) =>
 
 - The agents are Admin of what they make (`MAKER_NOTE`); a `workspace` argument says where its id comes from with
   `WORKSPACE_FROM`; a place without a role is refused with `noPlace`'s text.
-- Plain workspaces (`p4__things__plain__make`), sessions and projects are made this way:
+- Plain workspaces (`pi__things__plain__make`), sessions and projects are made this way:
   `plugins/things/plain-tools.ts`, `plugins/sessions/tools.ts`, `plugins/coding/worker.ts`. A kind whose input has
   `private` (Plain, a project; a session's `shared: false`) takes it as a parameter: Private in the make's commit.
 
@@ -2271,13 +2277,12 @@ import { Sessions } from "./sessions.tsx";
 
 See: target [§21 "Views and apps", "Which app or view draws"](target-api.md#views-and-apps).
 
-### I want a global app (home)
+### I want an app for home
 
-Home is drawn by an app with no path and no focus: `?app=`, the install's default (an owner's "Use as home for
-everyone" in the app switcher), the first global app in plugin order. A Pi's default is the home plugin's launcher
-(`p4.home.app`, set at its first start), so a new global app shows there as a tile and in the
-switcher's Apps, and draws home only by `?app=` or when an owner makes it everyone's home. A global app is an `appView`
-without `root`; it also draws anywhere `?app=` names it.
+Home is drawn by an app with no path and no focus: `?app=`, the install's default (an owner's Start app on Pi's
+Settings face), the first listed app in plugin order. A Pi's default is the home plugin's launcher (`pi.home.app`, set
+at its first start), so a new app shows there as a tile and in the switcher (unless it registers `listed: false`), and
+draws home only by its tile or entry (`?app=`), or when an owner makes it the start app. Every app is an `appView`; it also draws anywhere the address names it.
 
 ```tsx
 // rc-team/web.tsx
@@ -2299,17 +2304,17 @@ export function TeamsHome({ path }: AppProps) {
 ```
 
 - At home it gets `{ root: null, path: [], focus: null }`.
-- Link to it with `homePath(piece, app)`: the chrome's Plugins chip links Super Admin's Plugins tab so,
-  `homePath(["plugins"], "p4.admin.app")`, the app's id as data.
-- The global app to read is Super Admin (`plugins/admin`, on `/v1` and `/v1/web` alone).
+- Link to it with `homePath(piece, app)`: the chrome's Plugins chip links the coding app's Plugins page so,
+  `homePath(["~plugins"], { kind: "app", app: CodingApp })`, the app's id as data.
+- The global apps to read are the coding app (`plugins/coding/web.tsx`) and the home app (`plugins/home`).
 
 See: target [§21 "Home"](target-api.md#home).
 
 ### I want it right on a phone and a desktop
 
-The form is the viewport's, `useNarrowViewport()` ([`page.md`](page.md)): the board above shows What is here beside its
-notebooks on a desktop and only a Settings button on a phone. Where only the look should follow a pane's width (its
-columns), use a CSS container query: each pane's body is the query container.
+The form is the viewport's, `useNarrowViewport()` ([`page.md`](page.md)): the board above marks itself `phone` or
+`desktop` by it. Where only the look should follow a pane's width (its columns), use a CSS container query: each pane's
+body is the query container.
 
 ```css
 /* rc-team/team-board.module.css */
@@ -2341,15 +2346,14 @@ page](#i-want-to-make-a-thing-from-the-page)) opens its sheet with `sheet.open("
 
 See: target [§21 "Back, reload, links"](target-api.md#back-reload-links).
 
-### I want the built-in Settings, Share and What is here
+### I want the built-in Settings and Share
 
-The things layer's components render as written, through their tokens: `<Settings target={...} />`, `<WhatIsHere
-workspace />`, `<Share workspace thing? />`, `<Invite workspace thing? onClose />`, `<ManageDialog workspace part
-thing? onClose />`, `<ThingPart workspace thing part />`, `<SettingsButton workspace />`, `<PersonDetails person />`.
-Each opens its sheets through `useSheet` and works at both widths (Share a table on a desktop, a card per party on a
-phone, its role menus sheets there). The overview ([the workspaces
-below](#i-want-the-workspaces-below-or-the-readers-topmost-ones)) places `<Share workspace />` under its list; the board
-places `<WhatIsHere>` and `<SettingsButton>`.
+The things layer's components render as written, through their tokens: `<Settings target={...} />`, `<Share workspace
+thing? />` (its rows), `<Invite workspace thing? onClose />`, `<ManageDialog workspace thing? onClose />` (Share in a
+sheet), `<ThingPart workspace thing part />`, `<HereRows workspace rows />`, `<PersonDetails person />`. Each opens its
+sheets through `useSheet` and works at both widths (one list of rows; a row's sheet a bottom sheet on a phone, a
+small modal on a desktop). The overview ([the workspaces below](#i-want-the-workspaces-below-or-the-readers-topmost-ones))
+places `<Share workspace />` under its list; the board opens the place's Settings face through the view host.
 
 - A plugin replaces one everywhere by declaring it, wherever its name sorts:
   `self.contribute(Components, [componentOf(Settings, MySettings, { replaces: true })])`. A second declared
@@ -2434,6 +2438,11 @@ import { messages } from "./messages.ts";
   `interrupted` (a restart cut it) counts as an error. `call.session` is the session, for `useThing` in a card.
 - The first card in plugin order wins a tool name; a second is reported.
 - The transcript draws `Result` and `Detail` only when the call's activity row is open; keep them cheap.
+- A call people should see without opening anything: `standalone: true`. A script's call of the tool is then also a
+  row of its own right after the script's, drawn by `CallDetail`; a top-level call is a card row outside the activity.
+- To react when a call ends while someone watches (not on a reload): `arrived(call, { reader, side })`, once per call
+  that ends without error; the agents' `open` opens its thing for the person it was shown to there
+  (`apps/p4/plugins/things/open-card.tsx`).
 
 Test: `apps/p4/plugins/transcript/test/transcript-view.test.ts`, "tool cards", with the probe's card
 (`apps/p4/test/plugins/transcript-probe/web.tsx`). See: target [§18](target-api.md#tool-cards).
@@ -2614,8 +2623,8 @@ describe("counting", () => {
 - A workspace kind or several plugins: `world(context, [facets])` (`plugins/things/test/world.ts`).
 - These helpers are the built-in plugins' (`apps/p4/plugins/things/test/`); a plugin of another root tests through
   `/v1/testing` (`testPlugin`, `testServer`, `testHarness`).
-- The recipe plugins have no plan test and no browser test: copy notes' plans
-  (`plugins/things/test/plans.test.ts:130-132`) and its view's browser test (`plugins/notes/test/notes-view.test.ts`).
+- The recipe plugins have no plan test and no browser test: copy notes' plans (the `notes.ofNotebook` rows of
+  `plugins/things/test/plans.test.ts`) and its view's browser test (`plugins/notes/test/notes-view.test.ts`).
 
 See: [`testing.md`](testing.md).
 
@@ -2762,7 +2771,8 @@ afterEach(() => t?.close(context));
 ```
 
 - Load `TEST_MODEL_PROVIDER` among `plugins` for `testModelProvider`; each request takes the script's next answer (the
-  last repeats).
+  last repeats): a text (also one starting `call `), or a tool call made by `callAnswer(tool, args)` (`callAnswer(
+  "codemode", { code })`: a script).
 - A server per case, in `beforeEach` ([`testing.md`](testing.md) "The rules").
 - `person(t, { name, in: [workspace], role? }, context)` gives the person `role` (Editor by default) in each workspace
   of `in`, as the owner would by hand; without `in` they have no role anywhere until someone gives them one

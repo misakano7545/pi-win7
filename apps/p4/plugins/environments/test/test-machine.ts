@@ -1,4 +1,4 @@
-// The environments tests' second machine kind: `test.box`, implementing `p4.environments.machine` from
+// The environments tests' second machine kind: `test.box`, implementing `pi.environments.machine` from
 // a plugin of its own, made by people, with an Edit tick of its own (giving its `label`, no member of the interface),
 // as an SSH host would; its server facet (`BOXES`), a worker facet contributing a stand-in environment for it to
 // `MachineEnvs` (`BOX_ENVS`), what the machine part hands on unchanged, and a server facet with a counted, steered
@@ -27,6 +27,7 @@ import {
 	machineStatus,
 	thingServer,
 } from "@earendil-works/p4/v1/server";
+import { ids } from "@earendil-works/p4/v1/testing";
 import { type ExecutionEnv, MachineEnvs } from "@earendil-works/p4/v1/worker";
 
 const testNames = plugin("test");
@@ -64,11 +65,15 @@ export const BOX_ENVS: PluginFacet<P4Principal> = {
 			{
 				kind: TestBox.name,
 				// A stand-in: the machine part only hands it on, so no member of `ExecutionEnv` is ever called.
-				env: async (thing, { folder }) => ({ box: thing, cwd: folder }) as BoxEnv as unknown as ExecutionEnv,
+				env: async (thing, _workspace, { folder }) =>
+					({ box: thing, cwd: folder }) as BoxEnv as unknown as ExecutionEnv,
 			},
 		]);
 	}),
 };
+
+/** Every box's home folder (`MachineHost.home`). */
+export const BOX_HOME = ids.folder("/home/box");
 
 /** One connection a box's connector made: its machine, its host, and how often the keeper closed it. */
 export type BoxConnection = { readonly machine: string; readonly host: MachineHost; closes: number };
@@ -124,7 +129,12 @@ export class BoxConnects {
 		await this.#gate?.promise;
 		if (failing) throw new Error("test: the box can't be reached");
 		// A stand-in: the keeper hands the host on, no member of `ExecutionEnv` is called.
-		const host: MachineHost = { env: { box: machine } as unknown as ExecutionEnv, hidden: [], platform: "posix" };
+		const host: MachineHost = {
+			env: { box: machine } as unknown as ExecutionEnv,
+			home: BOX_HOME,
+			hidden: [],
+			platform: "posix",
+		};
 		const connection: BoxConnection = { machine, host, closes: 0 };
 		this.made.push(connection);
 		return {

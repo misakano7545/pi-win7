@@ -144,11 +144,15 @@ where moves go. It reads only page-wide holds, so it costs a page no wave.
 ### The chrome around an app
 
 By default the chrome draws its bar above an app (π and the switcher, the Plugins chip, the connection, the account).
-An app may take parts of it (`appView`'s options, target §21): `phoneBar: "own"` draws a phone's one bar itself, placing
-`AppSwitcher` (the coding app: at the top of its drawer) and `ChromeMenu` (the connection, the Plugins chip, the
-account's sheet) in it; `account: "own"` places the person itself (`Account`, the coding rail's foot), the bar leaving
-it out while the app draws; `chrome: "app"` decides at run time with `useChrome(visible)` (the game lab: none for the
-child).
+An app may take parts of it (`appView`'s options, target §21): `bar: "own"` draws its one bar itself at both widths,
+placing `AppSwitcher` and `ChromeMenu` (the connection while not connected, the Plugins chip, the account: its sheet on
+a phone, its menu on a desktop) in it, the chrome drawing none over it (the coding app: the switcher and the menu in its
+rail's head on a desktop; on a phone the switcher at its drawer's top, the menu at the end of its main area's header),
+and its main area reaches the window's edges, no padding, the app insetting what it draws (the coding app: its sidebar
+and screens as the chrome would, a session's header and tabs to the edges on a desktop); `account: "own"` places the
+person itself (`Account`, the coding rail's foot), the bar and the menu leaving it out while the app draws; `chrome: "app"` decides at run time with `useChrome(visible)` (the game lab: none for the child). The
+parts an app places draw only while the frame draws its bar (none while the app hides the chrome); while its view has
+failed, the chrome draws its own bar, the account in it, so the way Home stays.
 
 Its test hooks: [testing.md "UI tests"](testing.md#ui-tests); the entry `[data-switcher-app="<app>"]` in
 `[data-switcher-popup]`.
@@ -180,20 +184,20 @@ the things layer's rule set, `overrideStateOf` and `onePerPlaceStateOf` (`/v1/we
 2. **Write only at the level.** A thing from above shows its Settings part read-only (`ThingPart`'s `readOnly`).
    Change here (Override here) is `<AddThing workspace={level} start={{ kind, overrides }} />`: the kind's make form
    starts from the one in effect it overrides (`MakeProps.overrides`; never a hidden one: Make one here starts from the
-   kind's defaults). Use the one above again (here, not fixed, Move) confirms whose apply after, then
+   kind's defaults). Use the inherited one again (here, not fixed, Move) confirms whose apply after, then
    `removeThing({ thing })` deletes the one confirmed.
-3. **A kind in `makes` with none applying is still listed,** so Make one here stays offered; the hidden ones from above
-   get Show; a shown one from above gets Hide too, which hides its kind from above at the level and below.
+3. **A kind in `makes` with none applying is still listed,** so Make one here stays offered; the disabled ones from above
+   get Enable; a shown one from above gets Disable here too, which disables its kind from above at the level and below.
 4. **Things from above get Hide switches:** the listing's rows from above (bare rows too), `hideThing`.
 5. **Each control needs its tick** (`withTicks`, `mayMake`): nothing is offered and then refused; without it a section
    is read only, never hidden.
 6. **A place opens with an app** where its Manage's Opens with names one (`{ kind: "app", app }`): the app draws the
    place and everything below it ("Which app draws").
 
-**Careful in a quiet place.** Where "Show things from above" is off (`showsThings: false`), the ones from above are
+**Careful in a quiet place.** Where "Inherit things" is off (`showsThings: false`), the ones from above are
 hidden, and "Make one here" starts from the kind's defaults, never from a hidden one above. For coding tools that is
-every tool on, bash included, even where Pi's have bash off. To start from the one above, Show it first (Show under
-Hidden here); it then applies, and Override here starts from it.
+every tool on, bash included, even where Pi's have bash off. To start from the one above, Enable it first (Enable under
+Disabled here); it then applies, and Override here starts from it.
 
 **The coding app's settings are extended through kinds, not sections.** A plugin's setting is a thing kind with a
 Settings part: it shows on a place's face like any other (recipes.md, "I want my plugin's settings on a place's

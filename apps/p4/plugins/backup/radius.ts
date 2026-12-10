@@ -3,15 +3,15 @@
 // slots of one (organization, user) in one Durable Object and their bodies in R2, both named from those two ids alone,
 // so a new Pi signed in as the same person finds them (`radius-remote.ts`). The settings record the organization: the
 // same person in another organization is another account, so a choice opens only while the access is to that
-// organization. Slots name this Pi's backup device, which is also its server id at Radius. Radius cannot delete a
-// session's slots yet: a session deleted here is marked deleted in its description (`DELETED`), which a restore skips;
-// its bytes stay at Radius until Radius can delete them.
+// organization. Slots name this Pi's backup device, which is also its server id at Radius. A session deleted here is
+// deleted at Radius: its slots, their bodies in R2 and its description.
 
 import {
 	type Context,
 	contribute,
 	type FacetHost,
 	obj,
+	opt,
 	type P4Principal,
 	type SessionId,
 	type Static,
@@ -23,7 +23,7 @@ import { BackupDevice } from "./device.ts";
 import { messages } from "./messages.ts";
 import { backupPlugin } from "./plugin.ts";
 import { RadiusSyncRemote } from "./radius-remote.ts";
-import { BackupTargets, type BackupTargetType, DELETED, type Opened } from "./targets.ts";
+import { BackupTargets, type BackupTargetType, type Opened } from "./targets.ts";
 
 /** Contributes the Radius target type on `host`, through the owner's Radius access, its slots named with this Pi. */
 export function serveRadiusTarget(host: FacetHost<P4Principal>): void {
@@ -40,8 +40,12 @@ export function serveRadiusTarget(host: FacetHost<P4Principal>): void {
 	});
 }
 
-/** A Radius target's settings: the organization whose account holds the backups. */
-const RadiusSettings = obj({ organization: str({ min: 1, max: 200 }) });
+/**
+ * A Radius target's settings: the organization whose account holds the backups. A page names none (it knows the
+ * organization's name, not its id): a choice stores the one this Pi is signed in to (`complete`), and opening one
+ * without it takes that one too.
+ */
+const RadiusSettings = obj({ organization: opt(str({ min: 1, max: 200 })) });
 
 /** The Radius target type, through the access `access` gives now, naming slots with this Pi's device (`device`). */
 export function radiusTarget(
@@ -54,6 +58,12 @@ export function radiusTarget(
 		settings: RadiusSettings,
 		// `openChoice` checked them against `RadiusSettings` before this open.
 		open: (settings, context) => openRadius(settings as Static<typeof RadiusSettings>, access, device, context),
+		complete: async (settings) => {
+			const { organization } = settings as Static<typeof RadiusSettings>;
+			const now = access();
+			// Signed out: kept as it is, and refused by the open that follows.
+			return organization !== undefined || now === undefined ? settings : { organization: now.organization };
+		},
 		// One person's account in one organization is one place.
 		samePlace: (a, b) =>
 			(a as Static<typeof RadiusSettings>).organization === (b as Static<typeof RadiusSettings>).organization,
@@ -62,13 +72,14 @@ export function radiusTarget(
 
 /** Opens the owner's account in `organization`, while this Pi's Radius access is to it. */
 async function openRadius(
-	{ organization }: Static<typeof RadiusSettings>,
+	settings: Static<typeof RadiusSettings>,
 	access: () => RadiusAccessValue | undefined,
 	device: () => Promise<DeviceId>,
 	_context: Context,
 ): Promise<Opened> {
 	const signedIn = access();
 	if (signedIn === undefined) return { kind: "unreachable", message: messages.message("radiusSignedOut") };
+	const organization = settings.organization ?? signedIn.organization;
 	if (signedIn.organization !== organization) {
 		return { kind: "invalid", message: messages.message("radiusOtherOrganization") };
 	}
@@ -79,6 +90,6 @@ async function openRadius(
 		if (now === undefined || now.organization !== organization) throw new Error("radius: signed out of Radius");
 		return { gateway: now.gateway, serverId, token: await now.token(ctx) };
 	});
-	const deleteSession = (session: SessionId, ctx: Context) => remote.putMeta(session, DELETED, ctx);
+	const deleteSession = (session: SessionId, ctx: Context) => remote.deleteSession(session, ctx);
 	return { kind: "open", target: { remote, device: serverId, deleteSession, close: async () => {} } };
 }

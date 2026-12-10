@@ -82,8 +82,8 @@ for (const [form, viewport] of [
 				assert.equal(await why(w, partyKey(person(unnamed!))), "Viewer, set here by an agent");
 				await w.probe("share", { w: chat });
 				await holder(w);
-				// Seven parties: past a handful, one row opening their list.
-				await w.shows(`[data-things-share-all="7"]`);
+				// Seven parties, one list.
+				await w.page.browser.wait(`document.querySelectorAll("[data-things-share-row]").length === 7`);
 				assert.equal(
 					await why(w, partyKey({ kind: "agent", session: ids.session(chat) })),
 					"Editor, set here by the system, as this session's own agents",
@@ -175,7 +175,7 @@ for (const [form, viewport] of [
 				const kim = partyKey(person(await w.person("Kim")));
 				await w.probe("share");
 				await holder(w);
-				await reads(w, leo, "Editor · from Pi");
+				await reads(w, leo, "Editor · from Global");
 				await reads(w, kim, "Editor");
 				assert.deepEqual(w.page.browser.errors, []);
 			} finally {

@@ -63,10 +63,10 @@ import {
 	Things,
 	Workspaces,
 } from "../tables.ts";
-import { Plain, WORKSPACE_ITEM, type WorkspaceKind } from "../workspace.ts";
+import { WORKSPACE_ITEM, type WorkspaceKind } from "../workspace.ts";
 import { World, type WorldSources } from "../world.ts";
 import { FakeClock } from "./fake-clock.ts";
-import { BOARD_PATH, Board } from "./kinds.ts";
+import { BOARD_PATH, Board, TestArea } from "./kinds.ts";
 
 const testNames = plugin("test");
 
@@ -109,14 +109,19 @@ function sourcesOf(
 
 /** The store's read of an archived list at its turn, over the probe's tables and `world`'s rules (as the store's). */
 function readArchived(self: StoreSelf<P4Principal>, t: Tables, world: () => World): WorldSources["archived"] {
-	return (source, started) =>
+	return (source, read) =>
 		self.tx(async (tx) => {
-			started();
-			return archivedRows(tx, t, world().listReads(), source);
+			read.started();
+			const found = await archivedRows(tx, t, world().listReads(), source);
+			read.depends(found.depends);
+			return found.rows;
 		}, context);
 }
 
-/** The probe's kinds: the board, plain workspaces and `more` workspace kinds; `marks` declared. */
+/**
+ * The probe's kinds: the board, the area (what a line is unless it names another) and `more` workspace kinds; `marks`
+ * declared.
+ */
 export function probeKinds(more: readonly WorkspaceKind[] = [], marks: readonly Mark[] = []): ProbeKinds {
 	const board = { plugin: BOARD_PATH, value: Board.info };
 	return {
@@ -129,12 +134,12 @@ export function probeKinds(more: readonly WorkspaceKind[] = [], marks: readonly 
 		),
 		catalog: catalogOf(
 			new Map([[Board.name, board]]),
-			new Map([Plain, ...more].map((kind) => [kind.name, { plugin: THINGS_PLUGIN, value: kind.info }] as const)),
+			new Map([TestArea, ...more].map((kind) => [kind.name, { plugin: THINGS_PLUGIN, value: kind.info }] as const)),
 		),
 		marks: new Map(marks.map((mark) => [mark.name, { plugin: "test", value: mark }] as const)),
 		declared: new Map([
 			[Board.name, Board.info.summary],
-			...[Plain, ...more].map((kind) => [kind.name, kind.info.summary] as const),
+			...[TestArea, ...more].map((kind) => [kind.name, kind.info.summary] as const),
 		]),
 		selections: new Map(),
 	};
@@ -266,7 +271,7 @@ export async function probe(t: TestContext, with_: ProbeKinds = probeKinds(), no
 			paths.set(workspace, path);
 			tx.put(tables.workspaces, {
 				workspace,
-				kind: more.kind ?? Plain.name,
+				kind: more.kind ?? TestArea.name,
 				name: workspace,
 				sort: foldName(workspace),
 				view: ids.view(""),
@@ -352,7 +357,7 @@ export async function probe(t: TestContext, with_: ProbeKinds = probeKinds(), no
 		const after = await self.tx(
 			(tx) =>
 				archived
-					? archives.archive(tx, { parent, workspace }, undefined, () => {}, changes)
+					? archives.archive(tx, { parent, workspace }, undefined, () => {})
 					: archives.restore(tx, { parent, workspace }, undefined, () => {}, changes),
 			context,
 		);

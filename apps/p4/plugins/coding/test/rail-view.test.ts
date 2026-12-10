@@ -15,7 +15,8 @@
 // have their menus, the main area's gear opens the Settings face and Back returns; a plugin's thing rows and sessions
 // below a folded place have their menus, Hide on a shown override thing with things off; a plugin's thing in a folded
 // session linked as the rail knows it; a folded session renamed from its menu; a row's menu over a fixture's model runs
-// its item; a redesign replacing `RailView` with `replaces`.
+// its item; a redesign replacing `RailView` with `replaces`; the root's Archive listing a session archived inside a
+// project "in" it (a long place name cut first), Restore bringing it back, Delete removing it after its one question.
 
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -25,11 +26,11 @@ import {
 	BACKGROUND_CONTEXT as context,
 	epochNow,
 	epochPlus,
-	Plain,
 	SessionWorkspace,
 } from "@earendil-works/p4/v1";
 import { setRowFacts, Things } from "@earendil-works/p4/v1/server";
 import { BROWSER_SKIP, DESKTOP, ids, PHONE, SHOTS } from "@earendil-works/p4/v1/testing";
+import { Place } from "../../../test/plugins/places/contract.ts";
 import { gatedFrames, gateFrames, recordFrames, releaseFrames } from "../../things/test/page-world.ts";
 import { pathTo } from "../../things/test/test-app-page.ts";
 import { Project } from "../contract.ts";
@@ -370,6 +371,72 @@ describe("the rail over its fixtures", { skip: BROWSER_SKIP }, () => {
 	}
 });
 
+describe("the rail's Archive", { skip: BROWSER_SKIP }, () => {
+	for (const viewport of [DESKTOP, PHONE]) {
+		const form = viewport.phone ? "phone" : "desktop";
+		it(`lists a session archived inside a project, in it; Restore brings it back, Delete removes it (${form})`, async () => {
+			const w = await codingWorld(viewport);
+			try {
+				const { browser } = w.page;
+				const archive = () =>
+					w.store((store, ctx) =>
+						store.setArchived({ parent: w.p3, workspace: w.deployFix, archived: true }, ctx),
+					);
+				await archive();
+				await w.page.open(w.at([w.pi]));
+				if (viewport.phone) {
+					await browser.wait(shows("[data-coding-rail-open]"));
+					await browser.click("[data-coding-rail-open]");
+				}
+				await browser.wait(shows("[data-coding-archive-fold]"));
+				await browser.click("[data-coding-archive-fold]");
+				const row = `[data-coding-archived-row='${w.deployFix}']`;
+				await browser.wait(shows(`${row} [data-coding-archived-in='${w.p3}']`));
+				assert.equal(await browser.text(`${row} [data-coding-archived-in]`), "in p3");
+				await browser.screenshot(join(SHOTS, `rail-archive-${form}.png`));
+				// Restore and Delete stay full touch targets on a phone.
+				const heights = await browser.evaluate<number[]>(
+					`[...document.querySelectorAll(${JSON.stringify(`${row} button`)})].map((b) => b.getBoundingClientRect().height)`,
+				);
+				assert.equal(heights.length, 2);
+				if (viewport.phone) for (const height of heights) assert.ok(height >= 40, `a button is ${height}px high`);
+				// A long place name gives way first: it ends in an ellipsis, the name stays whole.
+				await w.store((store, ctx) => store.renameWorkspace({ workspace: w.p3, name: "p3 ".repeat(40) }, ctx));
+				await browser.wait(
+					`document.querySelector(${JSON.stringify(`${row} [data-coding-archived-in]`)})?.textContent.length > 100`,
+				);
+				const [name, place] = await browser.evaluate<[boolean, boolean]>(`(() => {
+					const cut = (node) => node.scrollWidth > node.clientWidth;
+					const row = document.querySelector(${JSON.stringify(row)});
+					return [cut(row.querySelector("[data-coding-archived-name]")), cut(row.querySelector("[data-coding-archived-in]"))];
+				})()`);
+				assert.deepEqual({ name, place }, { name: false, place: true });
+				await browser.click(`[data-coding-restore='${w.deployFix}']`);
+				await browser.wait(none(row));
+				await w.store(async (store, ctx) => {
+					const [line] = await store.archivedOf({ workspaces: [w.deployFix] }, ctx);
+					assert.equal(line?.archived, false);
+				});
+				// Archived again, then deleted: the one question, then gone for good.
+				await archive();
+				await browser.wait(shows(row));
+				await browser.click(`[data-coding-delete-archived='${w.deployFix}']`);
+				await browser.wait(shows("[data-coding-confirm] [data-things-confirm-go]"));
+				await browser.click("[data-coding-confirm] [data-things-confirm-go]");
+				await browser.wait(none(row));
+				await browser.wait(none("[data-coding-confirm]"));
+				await w.store(async (store, ctx) =>
+					assert.deepEqual(await store.archivedOf({ workspaces: [w.deployFix] }, ctx), []),
+				);
+				assert.deepEqual(browser.errors, []);
+				assert.deepEqual(w.page.server.errors, []);
+			} finally {
+				await w.close();
+			}
+		});
+	}
+});
+
 describe("the rail's row menu", { skip: BROWSER_SKIP }, () => {
 	it("opens on ⋯ and on a right click; Rename renames, Archive archives the place (desktop)", async () => {
 		const w = await codingWorld(DESKTOP);
@@ -509,7 +576,7 @@ describe("a place opening with Home in the rail", { skip: BROWSER_SKIP }, () => 
 				const place = (name: string) =>
 					w.store(async (store, ctx) => {
 						const made = await store.makeWorkspace(
-							{ kind: Plain.name, workspace: w.pi, by: BY, name, input: {} },
+							{ kind: Place.name, workspace: w.pi, by: BY, name, input: {} },
 							ctx,
 						);
 						await store.setOpensWith({ workspace: made, opensWith: { kind: "app", app: home } }, ctx);
@@ -751,7 +818,7 @@ describe("a rail link before the app it opens in is known", { skip: BROWSER_SKIP
 			const app = ids.view("p4-test-app.global");
 			const blog = await w.store(async (store, ctx) => {
 				const made = await store.makeWorkspace(
-					{ kind: Plain.name, workspace: w.p3, by: BY, name: "Blog", input: {} },
+					{ kind: Place.name, workspace: w.p3, by: BY, name: "Blog", input: {} },
 					ctx,
 				);
 				await store.setOpensWith({ workspace: made, opensWith: { kind: "app", app } }, ctx);

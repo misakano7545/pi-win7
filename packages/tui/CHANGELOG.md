@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed slow `visibleWidth` on framed lines (box drawing, block elements) and other non-ASCII text such as Latin, arrows and CJK, which ran `Intl.Segmenter` on every line once the width cache overflowed and stalled resizes of long transcripts ([#12869](https://github.com/earendil-works/pi/issues/12869), [#12883](https://github.com/earendil-works/pi/pull/12883) by [@muyiyr](https://github.com/muyiyr))
+
+## [1.9.0] - 2026-12-09
+
 ### Added
 
 - Added an optional `getPenalty` to `fuzzyFilter`, added to each match score to demote items among similar matches without hiding them ([#12926](https://github.com/earendil-works/pi/pull/12926))

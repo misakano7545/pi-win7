@@ -207,7 +207,7 @@ describe("the rail model's links under Opens with", () => {
 		const row: RailRow = {
 			kind: "workspace",
 			workspace: nested,
-			workspaceKind: KINDS.plain,
+			workspaceKind: KINDS.room,
 			name: "Nested",
 			path: [RAIL.pi, RAIL.experiments, nested],
 			presence: experiments.children![0]!.presence,
@@ -352,22 +352,17 @@ describe("the rail model's menus", () => {
 		]);
 	});
 
-	it("the root: New, Settings, Rename, Copy link only", () => {
+	it("the root: New, Settings, Copy link only (no Rename: its stored name is no one's to read)", () => {
 		const model = modelOf("tree");
 		const root: RailRow = {
 			kind: "workspace",
 			workspace: RAIL.pi,
 			workspaceKind: "pi.things.pi" as never,
-			name: "Pi",
+			name: "Global",
 			path: [RAIL.pi],
 			presence: { kind: "present", touchedAt: 0 as never, attention: "none", summary: null, marks: {} },
 		};
-		assert.deepEqual(menuOf(model, root), [
-			"pi.coding.new",
-			"pi.coding.settings",
-			"pi.coding.rename",
-			"pi.coding.copy-link",
-		]);
+		assert.deepEqual(menuOf(model, root), ["pi.coding.new", "pi.coding.settings", "pi.coding.copy-link"]);
 	});
 
 	// Opus and Astra, 4b round 1: a row the tree doesn't hold reads the ticks the menu holds for it.

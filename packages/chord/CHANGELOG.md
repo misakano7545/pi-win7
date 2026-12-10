@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-09
+
 ### Breaking Changes
 
 - A plugin is a folder of a repository ([ERNDL-1542 Plain plugin names and Chord's plugin layout (several plugins per repo, shared package.json)](https://linear.app/earendil/issue/ERNDL-1542)): a plugin root holds repositories (a root whose own `package.json` has `chord.plugins` is one); a repository is the folders its `chord.plugins` lists, or one plugin with its facet files at its top or in `src/` ("no plugin found: list your plugins in chord.plugins" otherwise). No `package.json` per plugin: a plugin is named by its folder's path in its root (`notes`, `acme-suite/polls`, `@acme/polls`), never by a package name, in builds, marks, reload reports, `load`'s names and installs. Its dependencies are those of the nearest `package.json` above its facet files in its repository, installed once per install top (a workspace top that lists it, else that `package.json`'s folder). Gone: subfolders with a `package.json` as plugins by convention, and plugins of contracts only.

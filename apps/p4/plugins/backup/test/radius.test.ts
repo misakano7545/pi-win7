@@ -1,8 +1,8 @@
 // The Radius target type (`radius.ts`), with a stand-in access and a stand-in fetch: a choice does not open while this
 // Pi is signed out of Radius (it may later: unreachable), nor while it is signed in to another organization (invalid);
-// signed in to its organization it opens, its slots named with this Pi's device; a session deleted here is marked
-// deleted in its description (`DELETED`), Radius keeping its slots; two choices are the same place when they name the
-// same organization.
+// signed in to its organization it opens, its slots named with this Pi's device; a session deleted here is deleted at
+// Radius; a choice from the page names no organization and is stored with the one signed in to; two choices are the
+// same place when they name the same organization.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -10,7 +10,6 @@ import { BACKGROUND_CONTEXT as context, type SessionId } from "@earendil-works/p
 import type { RadiusAccessValue } from "@earendil-works/p4/v1/server";
 import type { DeviceId } from "../contract.ts";
 import { radiusTarget } from "../radius.ts";
-import { DELETED } from "../targets.ts";
 
 const DEVICE = "01234567-89ab-4def-8123-456789abcdef" as DeviceId;
 const ORGANIZATION = "org_one";
@@ -41,8 +40,22 @@ describe("opening", () => {
 	});
 });
 
+describe("a choice from the page", () => {
+	it("names no organization: stored with the one this Pi is signed in to, kept as it is while signed out", async () => {
+		assert.deepEqual(await target(access(ORGANIZATION)).complete({}, context), { organization: ORGANIZATION });
+		assert.deepEqual(await target(undefined).complete({}, context), {});
+		assert.deepEqual(await target(access("org_other")).complete({ organization: ORGANIZATION }, context), {
+			organization: ORGANIZATION,
+		});
+	});
+
+	it("opens without an organization in the one this Pi is signed in to", async () => {
+		assert.equal((await target(access(ORGANIZATION)).open({}, context)).kind, "open");
+	});
+});
+
 describe("a session deleted here", () => {
-	it("is marked deleted in its description", async () => {
+	it("is deleted at Radius", async () => {
 		const requests: Request[] = [];
 		const realFetch = globalThis.fetch;
 		globalThis.fetch = async (input, init) => {
@@ -57,9 +70,8 @@ describe("a session deleted here", () => {
 			globalThis.fetch = realFetch;
 		}
 		const [request] = requests;
-		assert.equal(request?.method, "PUT");
-		assert.equal(request?.url, `https://radius.example/v1/servers/${DEVICE}/sync/sessions/s1/meta`);
-		assert.deepEqual(await request?.json(), DELETED);
+		assert.equal(request?.method, "DELETE");
+		assert.equal(request?.url, `https://radius.example/v1/servers/${DEVICE}/sync/sessions/s1`);
 	});
 });
 

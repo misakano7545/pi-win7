@@ -31,8 +31,11 @@ export const messages = filesPlugin.messages({
 		uploadRefused: "You may not upload here.",
 		uploadFailed: "The upload failed.",
 		tooLarge: "This file can't be shown here.",
+		/** A picture whose bytes didn't come. */
+		imageFailed: "This picture can't be shown.",
+		/** A sound or video its element can't play. */
+		mediaFailed: "This file can't be played here.",
 		open: "Open in Files",
-		hidden: "This folder is Pi's own.",
 		notFound: "This file or folder is not here.",
 		notFolder: "This is not a folder.",
 		notFile: "This is not a file.",

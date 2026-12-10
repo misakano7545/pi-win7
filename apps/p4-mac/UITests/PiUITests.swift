@@ -7,9 +7,9 @@
 // in the Debug menu (in the transparent one in the bar's row, also while the menu bar is shown; below the bar in the
 // opaque one, also with the menu bar away); the empty part of the top bar drags the window, a drag from the page's
 // control there does not; the Edit menu is there; File > New Pi Window opens another window showing the Pi, a window of
-// its own also with tabs preferred; with no Pi the window shows the cover, says it waits for one, and its covered page
-// is out of the accessibility tree. Run with `scripts/ui-tests` or ⌘U (it takes the screen; the Mac must be unlocked
-// and in automation mode).
+// its own also with tabs preferred; with no Pi the window shows the cover, says it waits for one and, a Debug build
+// carrying no runtime, how to start one, and its covered page is out of the accessibility tree. Run with
+// `scripts/ui-tests` or ⌘U (it takes the screen; the Mac must be unlocked and in automation mode).
 import XCTest
 
 @MainActor
@@ -61,6 +61,12 @@ final class PiUITests: XCTestCase {
 		return menu
 	}
 
+	/// p4's page in `window`, uncovered: the web view is out of the accessibility tree while covered, and its label is
+	/// the document's title, which p4's page always has (`<title>Pi</title>`, apps/p4/src/server.ts).
+	private func p4Page(in window: XCUIElement) -> XCUIElement {
+		window.webViews["Pi"]
+	}
+
 	/// Clicks at `y` points below the window's top edge, at the horizontal centre of `element`.
 	private func click(_ element: XCUIElement, atWindowY y: CGFloat) {
 		let origin = window.coordinate(withNormalizedOffset: .zero)
@@ -77,7 +83,7 @@ final class PiUITests: XCTestCase {
 
 	func testThePageLoadsThroughTheSocketAndReplacesTheCoverOnceReady() throws {
 		pageShown()
-		XCTAssertTrue(page.staticTexts["Pi"].waitForExistence(timeout: 10), "the page's top bar")
+		XCTAssertTrue(p4Page(in: window).waitForExistence(timeout: 10), "p4's page")
 		addScreenshot("loaded")
 	}
 
@@ -87,6 +93,8 @@ final class PiUITests: XCTestCase {
 		XCTAssertTrue(window.waitForExistence(timeout: 10))
 		// The cover's debug line says the window's state (WindowState.swift).
 		XCTAssertTrue(window.groups["loading"].staticTexts["waiting for Pi"].waitForExistence(timeout: 10))
+		// A Debug build carries no runtime: it starts no Pi, and its cover says how to start one (ERNDL-1198).
+		XCTAssertTrue(window.groups["loading"].staticTexts["Start a Pi with p4 to see it here."].waitForExistence(timeout: 10))
 		// ERNDL-1185, D3: the covered web view is out of the accessibility tree.
 		XCTAssertFalse(page.exists, "the covered page is no accessibility target")
 	}
@@ -162,7 +170,7 @@ final class PiUITests: XCTestCase {
 		for index in 0..<2 {
 			let window = app.windows.element(boundBy: index)
 			XCTAssertTrue(window.groups["loading"].waitForNonExistence(timeout: 60), "window \(index) never showed the page")
-			XCTAssertTrue(window.webViews.firstMatch.staticTexts["Pi"].waitForExistence(timeout: 10), "window \(index)'s top bar")
+			XCTAssertTrue(p4Page(in: window).waitForExistence(timeout: 10), "window \(index) shows p4's page")
 		}
 	}
 

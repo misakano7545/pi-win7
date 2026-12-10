@@ -14,7 +14,8 @@ table, query, list) mean what `packages/chord/docs/design.md` §2 says. A new wo
 | group | persons put together (a family, a team) | role, team |
 | sign-in | one browser or device signed in as someone | session |
 | invite | a link that lets a person join | |
-| workspace | a place holding things, people and (unless a leaf) workspaces; Pi is the root. Not a thing | folder, space |
+| workspace | a place holding things, people and (unless a leaf) workspaces; the root is the top one. Not a thing | folder, space |
+| root | the one workspace with no parent (workspace kind `pi.things.pi`, `PI_WORKSPACE` in params): what applies everywhere lives there. Stored as "Root", the name agents and logs read; people read "Global" (below, "The root on the page") | Pi (as a place), home, top |
 | workspace kind | what a workspace is (`<plugin>Plugin.workspace`: `pi.sessions.session`); every workspace's contract is `Workspace` | workspace type |
 | session | a session workspace: a leaf with one agent thing and its own worker | chat, thread |
 | thing | one record of a plugin's kind (a notebook, a login, a session's agent), with an id and a name, linked in one or more workspaces | resource, feature |
@@ -61,6 +62,34 @@ table, query, list) mean what `packages/chord/docs/design.md` §2 says. A new wo
 | layout | the pane grid: splits, tabs, chips on a phone | |
 | chrome | the page's frame: top bar, app switcher, account, the phone's View sheet | shell |
 
+## The root on the page
+
+People read the root as no workspace at all: the level above every workspace, where what applies everywhere lives. So
+the page never shows its stored name and never offers to rename it:
+
+- **One word, "Global".** It is the root kind's title (the things plugin's message `root`), so every place name on the
+  page goes through `useNames().place(kind, name)`, which answers the title for the root and the name for every other
+  workspace (`plugins/things/names.ts`). A row that carries a place's id and name without its kind (the owners'
+  overviews) goes through `usePlaceAt()`, which compares the id with Pi's. Sentences take the word as a place name:
+  "from Global", "New in Global", "Move to Global", "Editor in Global".
+- **Paths leave it out where every path starts there**: the start screen's Where shows "webshop › api", not "Global ›
+  webshop › api"; Global itself is the list's first entry.
+- **No Rename**: the title is plain text at the root (`PlaceName`), and the coding rail's menu has no Rename for it. The
+  server still takes a `setName` there (Rename gives Opens with too); only agents would read the result.
+- **Agents** read the stored name, "Root", and the `where` section says a session right below it is "in no workspace".
+
+The installation keeps its word: "this Pi" is the server, its owner, its sign-ins and its data ("Back up this Pi").
+
+## Words people read
+
+What the page says for a mechanism whose code name differs (the code keeps its name):
+
+| Mechanism (code) | People read | Not |
+| --- | --- | --- |
+| the root workspace | Global | Pi, Root |
+| a thing or role that comes down from a workspace above (`from` not null) | inherited | from above |
+| a link hidden at a place (`hidden`, `hideThing`, the Hide tick): it stops applying there and below | disabled, Disable here, Enable here | hidden, Hide here |
+
 ## Names inside a plugin
 
 Examples are from `apps/p4/plugins/notes/` unless named.
@@ -104,6 +133,7 @@ order, by `PluginPath`.
 | another object, a `contribute` object | `<name>.<what>` | `pi.control.plugins`; `contribute(host, notesPlugin.id("x"), …)` |
 | messages | namespace = the plugin name (`notesPlugin.messages(catalog)`; a second catalog `<name>.<short>`); keys are names, never English | `noNote` (`messages.ts`) |
 | a kind's tool | its verb (kebab case), installed under the kind's (or interface's) agent form, `<agent form>__<verb>`: the declared name with `.` written `__` and `-` written `_` (`agentKind`, `agentTool`; names start with a letter, so two never meet in one script identifier); its namespace is the agent form, so scripts call `tools.<agent form>__<verb>()` or, dotted, `tools.pi.notes.notes.add()` | `pi__notes__notes__add`, `acme__tally__tally__add`; a part's own `pi__providers__model_provider__models` |
+| an MCP server's tool (the one exception) | as pi names MCP tools: `mcp__<server>__<tool>` (pi-mcp's `createMcpToolName`) in a namespace of its own per server, `mcp__<server>`; `<server>` is the server thing's name (letters and digits, one `_` between words, at most 30 characters), the nearest of several with one name keeping it and each other one a short hash of its id after it (so a nearer server of the same name takes the plain name over: a script's `mcp__github__…` then calls it). A part's tool in a namespace of its own is named under that namespace, which must be an MCP server's; a plugin's name never starts with `mcp` (its agent forms would read as MCP tools) | `mcp__github__list_issues`, `mcp__github_3fa9c1__list_issues` |
 | another tool (direct, always installed) | `<noun>__<verb>`: the noun is the plugin's name, or what the tool works on (scripts call `tools.<noun>.<verb>()`); direct tools keep Durable's names | `walk__wait`, `counter__peek`; `read`, `bash` |
 | files | `server.ts`, `worker.ts`, `web.tsx`; `plugin.ts` (the maker), `contract.ts` (shared), `contract.<host>.ts`; `store.ts`, `messages.ts`, `<thing>-view.tsx`; one file per concept | `notes/` |
 | view id, app id | the kind's name while it has one view, else `<name>.<view>`; an app `<name>.app`; made once in `contract.ts` as an exported token, `<What>View` or `<What>App`, that everything naming it imports (its component named apart: `NotesScreen`, `CodingAppView`) | `export const NotesView = notesPlugin.view("notes")`, `SessionView` (`pi.transcript.session`), `CodingApp` (`pi.coding.app`) |

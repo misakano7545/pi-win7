@@ -5,7 +5,8 @@
 // (`link.ts`: `LinkBase`, `useLinkHref`), and the icons p4 offers. The built-in plugins' web contracts (target-api.md
 // §2, §18): the things layer's (`thingPage`, `pluginTitle`, its hooks and props), the environments plugin's machine
 // picker (`useMachines`), the sessions plugin's status mark (`markOf`, `SessionMark`) and the files plugin's `FileLink`,
-// its folder and file pickers and Browse (`FolderPicker`, `FilePicker`, `FolderBrowse`); later items add theirs.
+// its folder and file pickers and Browse (`FolderPicker`, `FilePicker`, `FolderBrowse`), the subagents plugin's bar and
+// breadcrumb (`SubagentsBar`, `SubagentTitle`); later items add theirs.
 // Browser only.
 
 /// <reference path="./css.d.ts" />
@@ -109,6 +110,8 @@ export {
 // React DOM's portal, for a component that renders into an element elsewhere on the page (the top bar's slot): the
 // page's one React DOM, which a web facet also imports as the host package `react-dom`.
 export { createPortal } from "react-dom";
+// The backup's restore card, for a first-use screen (the home app shows it first).
+export { RestoreBackup } from "../../../plugins/backup/contract.web.ts";
 export {
 	Account,
 	AppSwitcher,
@@ -142,6 +145,13 @@ export type {
 	RowMenu,
 } from "../../../plugins/coding/rail-model.ts";
 export { useMachines } from "../../../plugins/environments/contract.web.ts";
+// What other plugins add to every machine's Settings part, and what a machine kind's Settings part ends with.
+export {
+	MachineSettingsExtras,
+	type MachineSettingsPart,
+	type MachineSettingsPartProps,
+	MachineSettingsParts,
+} from "../../../plugins/environments/machine-settings-parts.ts";
 // The files plugin's link to a path, opening in the Files pane (tool cards), and its pickers and Browse (ERNDL-1438).
 export {
 	type BrowseProps,
@@ -194,6 +204,8 @@ export {
 	MentionTypes,
 	mentionType,
 	type OpenAt,
+	type PathRead,
+	type PathReaderProps,
 	type SourceItem,
 	type SourceProps,
 } from "../../../plugins/mentions/contract.web.ts";
@@ -211,6 +223,9 @@ export {
 	ModelPicker,
 	type ModelPickerHandle,
 	type ModelPickerProps,
+	SignInForm,
+	type SignInFormProps,
+	type SignInForThing,
 	useModelNotice,
 	useNewSessionModels,
 	useSessionModels,
@@ -223,9 +238,14 @@ export {
 	SessionMark,
 	type SessionMarkProps,
 	StartLocationPicker,
+	TimeAgo,
+	useConversationLocation,
+	useMainConversation,
 	useNearestDefaults,
+	useSessionAgent,
 } from "../../../plugins/sessions/contract.web.ts";
 export { markOf, type RowStatus, type SessionStatus } from "../../../plugins/sessions/status.ts";
+export { SubagentsBar, SubagentTitle } from "../../../plugins/subagents/contract.web.ts";
 export {
 	type Action,
 	ActionRow,
@@ -426,6 +446,8 @@ export {
 	type Label,
 	type MessageSender,
 	type NestedCall,
+	type OpenConversation,
+	OpenConversationProvider,
 	type Quote,
 	SenderLine,
 	type SenderLineProps,
@@ -441,6 +463,7 @@ export {
 	type SideOpenOptions,
 	type SidePartProps,
 	type SidePartToken,
+	type SidePlacement,
 	sidePart,
 	type TextItem,
 	type TextSourceProps,
@@ -452,6 +475,7 @@ export {
 	Transcript,
 	type TranscriptProps,
 	toolCard,
+	useOpenConversation,
 	useSessionSide,
 } from "../../../plugins/transcript/contract.web.ts";
 export { followLinks } from "./follow-links.ts";

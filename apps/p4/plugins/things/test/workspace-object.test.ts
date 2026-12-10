@@ -59,6 +59,7 @@ import {
 	SPACES_PLUGIN,
 	spacesFacet,
 	spacesFacetOf,
+	TestArea,
 	TestLeaf,
 	TestSession,
 } from "./kinds.ts";
@@ -97,9 +98,9 @@ const extraFacetOf = (installed: boolean, withMaking = false) =>
 		workspaceServer(host, Extra, withMaking ? { making: async () => {} } : {});
 	});
 
-/** A plain workspace under `parent`. */
+/** A workspace under `parent`. */
 const plain = (parent: WorkspaceId, name: string) =>
-	store.makeWorkspace({ kind: ids.kind("pi.things.plain"), workspace: parent, name, input: {}, by: BY }, context);
+	store.makeWorkspace({ kind: TestArea.name, workspace: parent, name, input: {}, by: BY }, context);
 
 /** A board living in `workspace` (made by server code: no maker row). */
 const board = (workspace: WorkspaceId, name: string, kind = Board.name) =>
@@ -161,7 +162,7 @@ describe("who is let in", () => {
 				present: true,
 				workspace: team,
 				name: "Team",
-				kind: ids.kind("pi.things.plain"),
+				kind: TestArea.name,
 				parent: pi,
 				opensWith: null,
 				private: false,
@@ -955,7 +956,7 @@ describe("`makes` in the index", () => {
 
 // Workspace.children and inert ancestors (target §8): the children list, the inert holds, the paths they follow.
 
-const level = (parent: WorkspaceId, name: string, kind = "pi.things.plain") =>
+const level = (parent: WorkspaceId, name: string, kind: string = TestArea.name) =>
 	store.makeWorkspace({ kind: ids.kind(kind), workspace: parent, name, input: {}, by: BY }, context);
 
 /** A person put into each of `where`: their principal, party and id. */
@@ -1018,7 +1019,7 @@ describe("a workspace's children", () => {
 		await expanded(ann.principal, team, async (held, ctx) => {
 			assert.deepEqual(childNames(held.children()), ["Apple", "zoo", "Äpfel"]);
 			const row = held.children().find(({ workspace }) => workspace === apple)!;
-			assert.equal(row.kind, "pi.things.plain");
+			assert.equal(row.kind, TestArea.name);
 			assert.equal(row.presence.kind, "present");
 			// Each change is in the list once its write answers: told in its commit.
 			await store.renameWorkspace({ workspace: apple, name: "Banana" }, context);
@@ -1056,7 +1057,7 @@ describe("a workspace's children", () => {
 				await store.setFacts(
 					{
 						row: kid,
-						kind: ids.kind("pi.things.plain"),
+						kind: TestArea.name,
 						touchedAt: ids.epochMs(1234),
 						attention: "working",
 					},
@@ -1084,7 +1085,7 @@ describe("a workspace's children", () => {
 			await store.setFacts(
 				{
 					row: team,
-					kind: ids.kind("pi.things.plain"),
+					kind: TestArea.name,
 					touchedAt: ids.epochMs(77),
 					attention: "needs-you",
 				},
@@ -1128,7 +1129,7 @@ describe("a workspace's children", () => {
 		const { detach: children } = (await engine.attachChildren({ workspace: team, viewer }, observer))!;
 		const { detach: onPath } = (await engine.attachOnPath(team, viewer, observer))!;
 		const { detach: line } = (await engine.attachLine(team, observer))!;
-		// The whole lists' sources (things, the share list, the picker), the archived fold's, a Selection's view.
+		// The whole lists' sources (things, the share list, the picker), the archive list's, a Selection's view.
 		const asker = viewer;
 		const lists = await Promise.all([
 			engine.attachList({ list: "things", workspace: team, asker, kind: NO_KIND, from: "" }, observer),
@@ -1166,7 +1167,7 @@ describe("inert ancestors", () => {
 			assert.deepEqual(held.info(), {
 				present: false,
 				workspace: pi,
-				name: "Pi",
+				name: "Root",
 				kind: ids.kind("pi.things.pi"),
 				parent: null,
 				opensWith: null,
@@ -1182,7 +1183,7 @@ describe("inert ancestors", () => {
 				present: false,
 				workspace: coding,
 				name: "Coding",
-				kind: ids.kind("pi.things.plain"),
+				kind: TestArea.name,
 				parent: pi,
 				opensWith: null,
 			});

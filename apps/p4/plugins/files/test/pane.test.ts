@@ -1,7 +1,8 @@
 // The Files pane in the coding app's session frame (`files-pane.tsx`, `file-view.tsx`, `spot.ts`, `start.ts`,
 // `file-link.tsx`; the world `files-world.ts`): its header toggle opens it at the session's location; on a desktop a
 // folder expands in place in the tree (no step); a file opens (a push) and shows its text under the tree, the tree's
-// current row; the crumbs go up a step; the piece is `<machine>/<path…>`, so a reload lands on the file and Back
+// current row; a picture shows as its image, drawn under the page's CSP; a sound plays in its element under the CSP,
+// and one its element can't play says so; the crumbs go up a step; the piece is `<machine>/<path…>`, so a reload lands on the file and Back
 // returns; a refused path says so; without a location it starts at This device's home, or says no machine is there; a
 // read tool card's path opens the file beside the conversation; on a phone the same in the side sheet. Uploads: a file
 // picked or dropped on the tree's free space lands in its folder, a name already there (a dangling link too) asked
@@ -20,6 +21,32 @@ import { TranscriptAnswer } from "../../../test/plugins/transcript-answer/contra
 import { address, moved, settledArea } from "../../coding/test/area-world.ts";
 import { at, historyMoves } from "../../things/test/test-app-page.ts";
 import { drop, filesWorld, holdCall, lists, noErrors, PANE, pick, piece, showing, text } from "./files-world.ts";
+
+/** A GIF of one white pixel: the smallest picture every browser decodes. */
+const ONE_PIXEL_GIF = Uint8Array.from([
+	0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff,
+	0x21, 0xf9, 0x04, 0x01, 0x00, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x02,
+	0x02, 0x44, 0x01, 0x00, 0x3b,
+]);
+
+/** A WAV of `seconds` of silence: 8 kHz, mono, 8-bit, the smallest sound every browser plays. */
+function silence(seconds: number): Buffer {
+	const samples = 8000 * seconds;
+	const head = Buffer.alloc(44);
+	head.write("RIFF", 0);
+	head.writeUInt32LE(36 + samples, 4);
+	head.write("WAVEfmt ", 8);
+	head.writeUInt32LE(16, 16);
+	head.writeUInt16LE(1, 20);
+	head.writeUInt16LE(1, 22);
+	head.writeUInt32LE(8000, 24);
+	head.writeUInt32LE(8000, 28);
+	head.writeUInt16LE(1, 32);
+	head.writeUInt16LE(8, 34);
+	head.write("data", 36);
+	head.writeUInt32LE(samples, 40);
+	return Buffer.concat([head, Buffer.alloc(samples, 0x80)]);
+}
 
 describe("the Files pane on a desktop", { skip: BROWSER_SKIP }, () => {
 	it("opens at the session's location, expands a folder in place, shows a file, and reload and Back land", async () => {
@@ -70,13 +97,66 @@ describe("the Files pane on a desktop", { skip: BROWSER_SKIP }, () => {
 		}
 	});
 
+	it("shows a picture as its image, drawn under the page's CSP", async () => {
+		const w = await filesWorld(DESKTOP);
+		try {
+			const { page } = w;
+			await writeFile(join(w.dir, "pixel.gif"), ONE_PIXEL_GIF);
+			await page.open(address(w.path, piece(w, join(w.dir, "pixel.gif"))));
+			// Decoded, not only placed: a blob URL the CSP blocks leaves the image at width 0.
+			await page.browser.wait(
+				`(() => { const image = document.querySelector("[data-files-image]"); return image?.complete === true && image.naturalWidth === 1; })()`,
+			);
+			assert.equal(
+				await page.browser.evaluate<string>(`document.querySelector("[data-files-image]").alt`),
+				"pixel.gif",
+				"the image is named by the file",
+			);
+			assert.equal(
+				await page.browser.evaluate<boolean>(`document.querySelector("[data-files-text]") === null`),
+				true,
+				"a picture shows no text",
+			);
+			noErrors(w);
+		} finally {
+			await w.close();
+		}
+	});
+
+	it("plays a sound in its element under the page's CSP, and says so of one it can't play", async () => {
+		const w = await filesWorld(DESKTOP);
+		try {
+			const { page } = w;
+			await writeFile(join(w.dir, "quiet.wav"), silence(2));
+			await writeFile(join(w.dir, "broken.mp3"), "not a sound");
+			await page.open(address(w.path, piece(w, join(w.dir, "quiet.wav"))));
+			// Its length read from the file: the CSP let the element load it, the route typed it.
+			await page.browser.wait(
+				`(() => { const sound = document.querySelector("[data-files-audio]"); return sound !== null && sound.readyState >= 1 && Math.round(sound.duration) === 2; })()`,
+			);
+			assert.equal(
+				await page.browser.evaluate<string>(
+					`document.querySelector("[data-files-audio]").getAttribute("aria-label")`,
+				),
+				"quiet.wav",
+				"the player is named by the file",
+			);
+			await page.open(address(w.path, piece(w, join(w.dir, "broken.mp3"))));
+			await page.browser.wait(
+				`document.querySelector("[data-files-file]")?.textContent.includes("This file can't be played here.") === true`,
+			);
+			noErrors(w);
+		} finally {
+			await w.close();
+		}
+	});
+
 	it("says why a path is refused", async () => {
 		const w = await filesWorld(DESKTOP);
 		try {
-			const data = await realpath(w.page.server.dataDir);
-			await w.page.open(address(w.path, piece(w, data)));
+			await w.page.open(address(w.path, piece(w, join(w.dir, "missing"))));
 			await w.page.browser.wait(
-				`document.querySelector("[data-files-failed]")?.textContent === "This folder is Pi's own."`,
+				`document.querySelector("[data-files-failed]")?.textContent === "This file or folder is not here."`,
 			);
 			assert.deepEqual(w.page.browser.errors, []);
 		} finally {

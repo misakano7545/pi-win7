@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-09
+
 ### Added
 
 - Added `@earendil-works/pi-codemode/discovery`: `discover(catalog, global, args)`, which answers the discovery globals over one catalog of tools and namespaces: `api(...)` (namespaces, tools by name in any spelling (`notes.list` and `list` find `notes__list` in namespace `notes`; a spelling that fits several tools shows them all), and searches, in compact TypeScript; a large namespace as an index of its tool names) and the existing `searchTools()`, `describeTool()` and `describeNamespace()`. A search hit shows a short description whole; a search within namespaces small enough to show whole shows them whole. `CODEMODE_DESCRIPTION` and `codemodeSection(catalog, budget, inline?)` are what hosts tell the model up front: the code mode tool's description and the prompt section that lists namespaces one line each, tool names, and declarations within a token budget. `searchCatalog(catalog, query, limit)` ranks the catalog's tools (BM25) for a host's own tool search

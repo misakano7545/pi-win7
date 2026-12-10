@@ -177,7 +177,8 @@ the function itself, which stays the same while the link base does, so they draw
   [Diagram](https://radius.earendil.com/artifact/01m8rjp4b7eqrrnm1sn17gk1na),
   [Text reveal](https://radius.earendil.com/artifact/01m8rftzv7f6y8d4qr0y7sg74s),
   [Ticker](https://radius.earendil.com/artifact/01m8rx7vrqfsrsr1tawmy7khx1),
-  [Marker](https://radius.earendil.com/artifact/01m8s6qjdhfmcrpvreeg5vrz51), and for views and panes,
+  [Marker](https://radius.earendil.com/artifact/01m8s6qjdhfmcrpvreeg5vrz51),
+  [Transcript](https://radius.earendil.com/artifact/01m987bf1afxj88zqbbexn6k25), and for views and panes,
   [Views and the pane grid](https://radius.earendil.com/artifact/01m8mankstfk3txxsta8x0175c).
 
 ## Phone and desktop
@@ -186,8 +187,9 @@ the function itself, which stays the same while the link base does, so they draw
   Never measure a container for it: a narrow desktop pane shows the desktop form, and a look that follows the pane
   uses `@container` (each pane's body is a query container).
 - **The main area scrolls, never the document** (`plugins/chrome/frame.module.css`): a view sits in a scroller from the
-  bar's end to the window's, so its sticky elements stick at the main area's top inset (one padding below the bar) and
-  what it positions absolutely scrolls with it. The view's root is a flex item of the main area, a column of the
+  bar's end to the window's (padded as the bar is, but for an app drawing its own bar, [apps.md](apps.md)), so its
+  sticky elements stick at the main area's top inset (one padding below the bar) and what it positions absolutely
+  scrolls with it. The view's root is a flex item of the main area, a column of the
   window's height below the bar: `flex: 1; min-block-size: 0` fills it (`plugins/coding/coding.module.css`'s `.app`);
   never compute a height from the window's (`100dvh` less a bar's guess misses an app's titlebar area). Read a
   scroller's own position, never `scrollY` or the window's `scroll` event. The chrome keeps the main area's position per
@@ -267,6 +269,11 @@ const sheet = useSheet();
   link under the host's link base too; a click with a modifier key or another button, a link with a `target` or
   `download`, a fragment of this page and an address the router doesn't read (`/x/…`, `/_p4/…`) stay the browser's.
   A button that goes somewhere (not a link) calls `navigate(path)`.
+- An address elsewhere (a provider's sign-in, a site's page) is `<a href={url} target="_blank" rel="noopener">`
+  (`rel="noreferrer noopener"` to send no referrer), not a button calling `window.open`: a link can be copied and
+  opened as the person likes, and opens in the browser in every host (`plugins/providers/sign-in-form.tsx`,
+  `StepLink`). The Mac app opens no `window.open` for a new window: SwiftUI's `WebPage` gives it no hook for one, so
+  WebKit drops the call and the page gets `null`.
 - Steps: opening or focusing a tab, switching view or app, the first sheet. Replaced: closing a tab or pane. No step:
   a navigation to the address shown (the entry renewed in place, a new screen; an open sheet closes instead). A
   replace that would repeat the entry below goes back to it, so no two entries in a row show one screen; a place gone

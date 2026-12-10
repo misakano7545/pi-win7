@@ -21,6 +21,7 @@ import {
 	type WorkspaceId,
 } from "@earendil-works/p4/v1";
 import { BROWSER_SKIP, Browser, ids, type OpenedPage } from "@earendil-works/p4/v1/testing";
+import { Place } from "../../../test/plugins/places/contract.ts";
 import { eventually } from "../../../test/until.ts";
 import {
 	gatedFrames,
@@ -57,6 +58,7 @@ type Shown = {
 	readonly workspace?: string;
 	readonly partyKey?: string;
 	readonly name?: string;
+	readonly archivedAt?: number;
 };
 
 /** A shown row's key: its thing, workspace or party key, whichever its list's rows carry. */
@@ -190,7 +192,7 @@ describe("the list hooks", { skip: BROWSER_SKIP }, () => {
 			const lemurs = await w.store((s, ctx) => s.makeWorkspaceGroup({ workspace: team, name: "Lemurs" }, ctx));
 			const archived = await w.store(async (s, ctx) => {
 				const gone = await s.makeWorkspace(
-					{ kind: ids.kind("pi.things.plain"), workspace: team, name: "C", input: {}, by: BY },
+					{ kind: Place.name, workspace: team, name: "C", input: {}, by: BY },
 					ctx,
 				);
 				await s.setArchived({ parent: team, workspace: gone, archived: true }, ctx);
@@ -215,7 +217,8 @@ describe("the list hooks", { skip: BROWSER_SKIP }, () => {
 					probe: "archived",
 					params: {},
 					alone: true,
-					row: { workspace: archived, kind: ids.kind("pi.things.plain"), name: "C", sort: "c" },
+					// `archivedAt`: the archive's own value, its time (taken from the row shown).
+					row: { workspace: archived, kind: Place.name, name: "C", parent: team, archivedAt: 0 },
 				},
 				{
 					probe: "people",
@@ -247,11 +250,8 @@ describe("the list hooks", { skip: BROWSER_SKIP }, () => {
 				await shows(w.page, `a.kind === "ready" && a.rows.length ${alone ? "=== 1" : "> 0"}`);
 				const rows = (await answer(w.page)).rows!;
 				if (alone) assert.equal(rows.length, 1, probe);
-				assert.deepEqual(
-					rows.find((shown) => keyOf(shown) === keyOf(row)),
-					row,
-					probe,
-				);
+				const found = rows.find((shown) => keyOf(shown) === keyOf(row));
+				assert.deepEqual(found, "archivedAt" in row ? { ...row, archivedAt: found?.archivedAt } : row, probe);
 			}
 			// Team's hold: present, its info's parent Pi's id, Sub among its children, `makes` given.
 			await w.probe("children");
@@ -323,7 +323,7 @@ describe("the list hooks", { skip: BROWSER_SKIP }, () => {
 				// The first 30 touched two hours ago, the last 30 within the hour.
 				const at = i < 30 ? now - 2 * 60 * 60 * 1000 : now - 60 * 1000;
 				await w.store((s, ctx) =>
-					s.setFacts({ row: ids.thing(id), kind: ids.kind("pi.things.plain"), touchedAt: ids.epochMs(at) }, ctx),
+					s.setFacts({ row: ids.thing(id), kind: Place.name, touchedAt: ids.epochMs(at) }, ctx),
 				);
 			}
 			// Within the last hour: the 30 touched since, in the first answer.
@@ -395,7 +395,7 @@ describe("the list hooks", { skip: BROWSER_SKIP }, () => {
 	it("a page-wide paged list (`screen`) survives a navigation with no new hold; an entry's list is held anew", async () => {
 		await probing(async (w) => {
 			const { browser } = w.page;
-			// The archived fold's list objects the page held (a hold frame each).
+			// The archive list's objects the page held (a hold frame each).
 			const made = async () =>
 				(await sentHolds(w.page)).filter(({ contract }) => contract === "pi.things.archived-list").length;
 			await recordFrames(w.page);

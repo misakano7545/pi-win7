@@ -1,15 +1,17 @@
 // The lists' rows and orders (`lists.ts`): the things lists order nearest last (by `level`, then the key), every other
-// whole list by its key alone (`id`: the page sorts by name); the archived fold by its folded name, the id breaking
-// ties; the management row is a thing row with `onlyHere`, and a thing row refuses it (rows are closed objects); a
+// whole list by its key alone (`id`: the page sorts by name); the archive list newest archived first, the id breaking
+// ties (both descending); the management row is a thing row with `onlyHere`, and a thing row refuses it (rows are closed objects); a
 // child row's presence is tagged, an inert one with no facts; the people rows' contracts change their declaration only
 // with their version.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+	ArchivedList,
 	ArchivedRowOrder,
 	ChildRow,
 	ChildRowOrder,
+	epochOf,
 	Locate,
 	ManagedRow,
 	ManagedThingsList,
@@ -27,6 +29,7 @@ import { ids } from "@earendil-works/p4/v1/testing";
 import { ThingsStore } from "../contract.server.ts";
 import { partyKey } from "../contract.ts";
 import { serveLists } from "../list-objects.ts";
+import { TestArea } from "./kinds.ts";
 
 /** A person's party key, from their id's text. */
 const personKey = (id: string) => partyKey({ kind: "person", person: ids.person(id) });
@@ -94,7 +97,7 @@ describe("the lists' orders", () => {
 		);
 		const child = (id: string, name: string): ChildRow => ({
 			workspace: ids.workspace(id),
-			kind: ids.kind("pi.things.plain"),
+			kind: TestArea.name,
 			name,
 			presence: { kind: "inert" },
 		});
@@ -106,17 +109,18 @@ describe("the lists' orders", () => {
 		);
 	});
 
-	it("the archived fold pages by its folded name, the id breaking ties", () => {
-		const archived = (id: string, sort: string) => ({
+	it("the archive list pages the newest archived first, the id breaking ties", () => {
+		const archived = (id: string, at: number) => ({
 			workspace: ids.workspace(id),
-			kind: ids.kind("pi.things.plain"),
-			name: sort,
-			sort,
+			kind: TestArea.name,
+			name: id,
+			parent: ids.workspace("p"),
+			archivedAt: epochOf(at),
 		});
-		const rows = [archived("w2", "a"), archived("w1", "a"), archived("w0", "b")];
+		const rows = [archived("w2", 1), archived("w1", 1), archived("w0", 2)];
 		assert.deepEqual(
 			rows.sort((a, b) => ArchivedRowOrder.compare(a, b)).map(({ workspace }) => workspace),
-			["w1", "w2", "w0"],
+			["w0", "w2", "w1"],
 		);
 	});
 });
@@ -132,7 +136,7 @@ describe("the rows", () => {
 	it("a child row is present with its facts and marks, or inert with none", () => {
 		const present = {
 			workspace: ids.workspace("w"),
-			kind: ids.kind("pi.things.plain"),
+			kind: TestArea.name,
 			name: "W",
 			presence: { kind: "present", touchedAt: ids.epochMs(1), attention: "none", summary: null, marks: {} },
 		};
@@ -140,7 +144,7 @@ describe("the rows", () => {
 		assert.equal(
 			checkValue(ChildRow, {
 				workspace: ids.workspace("w"),
-				kind: ids.kind("pi.things.plain"),
+				kind: TestArea.name,
 				name: "W",
 				presence: { kind: "inert" },
 			}),
@@ -148,7 +152,7 @@ describe("the rows", () => {
 		);
 		const leaked = {
 			workspace: ids.workspace("w"),
-			kind: ids.kind("pi.things.plain"),
+			kind: TestArea.name,
 			name: "W",
 			presence: { kind: "inert", touchedAt: ids.epochMs(1) },
 		};
@@ -163,10 +167,13 @@ describe("the rows", () => {
 // `Workspace.invitePreview`; round 2 rows' `opens`; round 3 `whenPrivate`'s `null` on a thing's list and the preview's
 // `agents` as the things alone; ERNDL-1547's `ticks` on thing rows moved the things lists and `Locate` to their next
 // versions. ERNDL-1607 added the store's `removePerson` and `endSignIns` at version 5: methods of the things plugin's own
-// server object, which only its own facets call and which restart with it; no stored member changed.
+// server object, which only its own facets call and which restart with it; no stored member changed. The archive list
+// across the subtree changed `ArchivedRow` (`parent`, `archivedAt`; no `sort`) and its order: `ArchivedList` version 2.
+// A workspace's make took starter things until a make request stopped naming any: `Workspace` version 2, the store's
+// version 6.
 describe("the lists' contracts", () => {
 	it("change their declaration only with their version", () => {
-		const pinned = [ThingsList, ManagedThingsList, ShareList, Locate, Workspace, ThingsStore].map(
+		const pinned = [ThingsList, ManagedThingsList, ShareList, Locate, Workspace, ThingsStore, ArchivedList].map(
 			({ name, version, fingerprint }) => [name, version, fingerprint],
 		);
 		assert.deepEqual(pinned, [
@@ -174,14 +181,16 @@ describe("the lists' contracts", () => {
 			["pi.things.managed-things-list", 2, "1d1cbd22f9c92cfd"],
 			["pi.things.share-list", 1, "a281b3ed9aaf5b46"],
 			["pi.things.locate", 2, "164876e45567700f"],
-			["pi.things.workspace", 1, "7994d43f8ea2918e"],
-			["pi.things.store", 5, "0c536af646e95127"],
+			["pi.things.workspace", 2, "e4266f3698729fcf"],
+			["pi.things.store", 6, "25eb4aef165cbb3e"],
+			["pi.things.archived-list", 2, "24f9a72bd0638b38"],
 		]);
 	});
 });
 
 // The lists' own sources (local contracts, `list-objects.ts`) change their declaration only with their version too:
-// ERNDL-1547's row ticks changed the things lists' and `Locate`'s sources' members, so they moved to version 2.
+// ERNDL-1547's row ticks changed the things lists' and `Locate`'s sources' members, so they moved to version 2; the
+// archive list's rows moved its source to version 2.
 describe("the lists' sources' contracts", () => {
 	it("change their declaration only with their version", () => {
 		const served: [string, number, string][] = [];
@@ -191,11 +200,17 @@ describe("the lists' sources' contracts", () => {
 		};
 		// The served contracts are all `serveLists` hands its host.
 		serveLists(host as unknown as Parameters<typeof serveLists>[0]);
-		const sources = ["pi.things.thing-rows", "pi.things.managed-rows", "pi.things.located"];
+		const sources = [
+			"pi.things.thing-rows",
+			"pi.things.managed-rows",
+			"pi.things.located",
+			"pi.things.archived-rows",
+		];
 		assert.deepEqual(
 			served.filter(([name]) => sources.includes(name)),
 			[
 				["pi.things.located", 2, "c31ec12e03b2a701"],
+				["pi.things.archived-rows", 2, "fdd1d5ae600e649d"],
 				["pi.things.thing-rows", 2, "758886128d6cca81"],
 				["pi.things.managed-rows", 2, "758886128d6cca81"],
 			],

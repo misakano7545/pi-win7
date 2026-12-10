@@ -3,8 +3,9 @@
 // on (one instance per worker, the versions p4 ships: a plugin inlines neither). The built-in plugins' worker contracts
 // (target-api.md §2): the things layer's (`thingHarness`, `thingTools`, `HeldThing`, `SessionObjects`, `HarnessPart`,
 // ...) and the harness's (`HarnessPlugins`, `HarnessSettings`, `againWhen`, `chord`, `hold`, ...) and the environments
-// plugin's machine kinds' environments (`MachineEnvs`), with pi-env's client (`Connection`, `LocalExecutionEnv`,
-// `RemoteExecutionEnv`) and the daemons the base finds (`piEnvDaemons`) to make them; later items add theirs. Durable's
+// plugin's machine kinds' environments and programs (`MachineEnvs`, `MachineProcesses`), with pi-env's client
+// (`Connection`, `LocalExecutionEnv`, `RemoteExecutionEnv`, `openProcess`) and the daemons the base finds
+// (`piEnvDaemons`) to make them; later items add theirs. Durable's
 // harness, its store storage and registry, pi-ai's `createModels` and the image fitting are here for the harness
 // plugin, which must share the worker's one Durable; its task tokens (`ToolTask`, ...) for an always-installed
 // extension's hooks; its agent document (`AgentDoc`) for reading a conversation's agent in a commit; code mode
@@ -50,6 +51,7 @@ export {
 } from "@earendil-works/pi-ai";
 export { CodemodeSandbox, type CodemodeSandboxBase, toCodemodeIdentifier } from "@earendil-works/pi-codemode";
 export {
+	type AfterToolsDecision,
 	type Agent,
 	type AgentChange,
 	AgentDoc,
@@ -72,6 +74,7 @@ export {
 	GenerationTask,
 	Harness,
 	hook,
+	hookTask,
 	LiveDoc,
 	type LiveState,
 	type PromptSection,
@@ -80,11 +83,13 @@ export {
 	type SettledSubmissionRecord,
 	type Submission,
 	type SubmissionId,
+	SubmissionSettled,
 	section,
 	type TaskGraph,
 	type TaskId,
 	type TaskRuntime,
 	type ToolExecutionApi,
+	type ToolNamespace,
 	ToolTask,
 	type Tx,
 	type Wake,
@@ -98,11 +103,12 @@ export { createFitImagesExtension, fitImages } from "@earendil-works/pi-durable/
 export { StoreStorage } from "@earendil-works/pi-durable/storage/store";
 export { createCodingTools, type ImageProcessor, imageLimits } from "@earendil-works/pi-durable/tools";
 // pi-env's client, for machine kinds' environments (This device through its daemon, remote machines: an SSH host's
-// connection, a Radius machine's relayed channel as a `Transport`); the daemons it starts are found by `piEnvDaemons`
-// (exported below).
+// connection, a Radius machine's relayed channel as a `Transport`) and programs started there with plain pipes
+// (`openProcess`); the daemons it starts are found by `piEnvDaemons` (exported below).
 export {
 	Connection,
 	LocalExecutionEnv,
+	openProcess,
 	RemoteExecutionEnv,
 	type RemotePlatform,
 	type SshConnectOptions,
@@ -110,7 +116,25 @@ export {
 	type Transport,
 	type TransportEvents,
 } from "@earendil-works/pi-env";
-export { type MachineEnvironment, MachineEnvs } from "../../../plugins/environments/contract.worker.ts";
+// pi-mcp's tool helpers, for the MCP servers' tools in code mode (the mcp plugin's part): a tool's name as pi names it,
+// a server's one-line summary, a tool's input schema as a tool declares it, its result's schema, and its result as
+// model content.
+export {
+	type CallToolResult,
+	createMcpResultSchema,
+	createMcpToolName,
+	mcpServerSummary,
+	normalizeMcpInputSchema,
+	toMcpModelContent,
+} from "@earendil-works/pi-mcp";
+export {
+	type MachineEnvironment,
+	MachineEnvs,
+	type MachineProcess,
+	MachineProcesses,
+	type MachineProcessOptions,
+	type MachineProcessStarter,
+} from "../../../plugins/environments/contract.worker.ts";
 export { againWhen } from "../../../plugins/harness/again-when.ts";
 export {
 	type Deadline,
@@ -118,11 +142,13 @@ export {
 	HarnessSettings,
 	HeldThings,
 	type Holding,
+	type KnownSettings,
 	type OpenHarness,
 	type RunSettings,
 	SessionHarness,
 	SessionSettings,
 	shownText,
+	topLevel,
 } from "../../../plugins/harness/contract.worker.ts";
 // The mentions plugin's worker side (target §6): mention types' worker registry and its registration, what an
 // expansion takes and answers, the expansion of a send's mentions, and thing kinds opting in.
@@ -141,6 +167,8 @@ export {
 export { type ThingMentionWorker, thingMention } from "../../../plugins/mentions/things-type.ts";
 // The providers plugin's request code by kind: a model provider kind's requests on the worker (target §7, §19).
 export { ModelProviderCode, type ModelProviderRequests } from "../../../plugins/providers/contract.worker.ts";
+export { PlaceInput, placeOf } from "../../../plugins/sessions/place.ts";
+export { StopsDoc, stopConversation } from "../../../plugins/sessions/stop.ts";
 export {
 	answered,
 	type CodeModeTool,

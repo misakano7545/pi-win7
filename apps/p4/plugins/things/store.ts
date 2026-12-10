@@ -293,10 +293,12 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 						summaries,
 						selections: () => selectionsRegistry.value,
 						// At the store's turn: the caches and the World's memos are those of every earlier commit.
-						archived: (source, started) =>
+						archived: (source, read) =>
 							self.tx(async (tx) => {
-								started();
-								return archivedRows(tx, t, world!.listReads(), source);
+								read.started();
+								const found = await archivedRows(tx, t, world!.listReads(), source);
+								read.depends(found.depends);
+								return found.rows;
 							}, ctx),
 						clock: SYSTEM_CLOCK,
 					},
@@ -446,7 +448,6 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 			hooks: () => hooks.value,
 			write: (fn, ctx, checked) => write(fn, ctx, checked),
 			makeRefusal: async (workspace, caller, kind) => world!.makeRefusalNow(workspace, caller, kind),
-			catalog: () => catalogOf(kindTable(), workspaceKinds.value),
 			offered: modelOffered(() => runtime.value.host),
 			tree,
 			pending: pendingRun,
@@ -530,7 +531,7 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 				return write(
 					(tx, changes) =>
 						archived
-							? archive.archive(tx, args, permission, check(tx), changes)
+							? archive.archive(tx, args, permission, check(tx))
 							: archive.restore(tx, args, permission, check(tx), changes),
 					ctx,
 				);
